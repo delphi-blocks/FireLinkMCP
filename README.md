@@ -1,5 +1,7 @@
 # FireLink MCP
 
+![FireLink Logo](./Docs/firelink-long.png)
+
 An [MCP](https://modelcontextprotocol.io) server, written in Delphi, that exposes your **local databases** to an AI client. Point it at a database and the assistant can query it and explore its structure — without you pasting schemas into a chat window, and without the data ever leaving your machine.
 
 Database access goes through **FireDAC**; the MCP protocol layer is handled by the [MCPConnect](https://github.com/delphi-blocks/MCPConnect) framework.
