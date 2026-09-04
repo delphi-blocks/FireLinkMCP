@@ -1,6 +1,10 @@
 # FireLink MCP
 
-![FireLink Logo](./Docs/firelink-long.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./Docs/firelink-long-dark.svg">
+  <img alt="FireLink Logo" src="./Docs/firelink-long.svg">
+</picture>
+
 
 An [MCP](https://modelcontextprotocol.io) server, written in Delphi, that exposes your **local databases** to an AI client. Point it at a database and the assistant can query it and explore its structure — without you pasting schemas into a chat window, and without the data ever leaving your machine.
 
