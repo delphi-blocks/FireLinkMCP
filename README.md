@@ -10,6 +10,10 @@ An [MCP](https://modelcontextprotocol.io) server, written in Delphi, that expose
 
 Database access goes through **FireDAC**; the MCP protocol layer is handled by the [MCPConnect](https://github.com/delphi-blocks/MCPConnect) framework. FireLink speaks MCP revision **2026-07-28** and still answers clients on the earlier 2025-06-18 and 2025-11-25 revisions.
 
+<p align="center">
+  <a href="Docs/index.md"><img alt="Read the documentation" src="https://img.shields.io/badge/%F0%9F%93%96%20Read%20the-documentation-E8590C?style=for-the-badge"></a>
+</p>
+
 ## What it does
 
 - **Runs SQL** — both read queries (results come back as JSON) and write commands. Each database chooses what write commands may do (`Writes=` in the config file): ask the user to confirm each statement in a form shown by the MCP client (the default), run without asking, or refuse them all. Beyond that, the assistant can do whatever the configured user account can do, so give it a restricted login if that matters to you.
