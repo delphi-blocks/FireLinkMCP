@@ -9,7 +9,6 @@
 {  SPDX-License-Identifier: MIT                                                }
 {                                                                              }
 {******************************************************************************}
-
 unit FireLink.Database.Catalog;
 
 interface
@@ -22,7 +21,8 @@ uses
 
 type
   /// <summary>
-  ///   What <c>execute_command</c> may do on a database: the <c>Writes</c> key of its section.
+  ///   What <c>execute_command</c> may do on a database: the <c>Writes</c> key
+  ///   of its section.
   /// </summary>
   TWritePolicy = (
     /// <summary>
@@ -64,27 +64,51 @@ type
   TDatabaseCatalog = class
   private
     class function IniFileName(): string; static;
-    /// <summary>Replace the section's <c>Password=plain:...</c> directive with
-    /// <c>Password=dpapi:...</c> in place (comments and other keys preserved).
-    /// A no-op when DPAPI is unavailable (non-Windows) or the password is empty.</summary>
+
+    /// <summary>
+    ///   Replace the section's <c>Password=plain:...</c> directive with <c>
+    ///   Password=dpapi:...</c> in place (comments and other keys preserved). A
+    ///   no-op when DPAPI is unavailable (non-Windows) or the password is
+    ///   empty.
+    /// </summary>
     class procedure SealPassword(const ASection, APassword: string); static;
   public
-    /// <summary>Create the config folder and a commented example ini on first run,
-    /// if it does not exist yet. Existing files are never overwritten.</summary>
+    /// <summary>
+    ///   Create the config folder and a commented example ini on first run, if
+    ///   it does not exist yet. Existing files are never overwritten.
+    /// </summary>
     class procedure EnsureConfigFile(); static;
-    /// <summary>On Windows, seal every <c>Password=plain:...</c> directive in the
-    /// file into <c>Password=dpapi:...</c> in place (comments preserved). Meant to
-    /// run once at startup; <see cref="Open"/> covers the passwords added later.
-    /// Idempotent; a no-op on other platforms or when the file is missing.</summary>
+
+    /// <summary>
+    ///   On Windows, seal every <c>Password=plain:...</c> directive in the file
+    ///   into <c>Password=dpapi:...</c> in place (comments preserved). Meant to
+    ///   run once at startup; <see cref="Open" /> covers the passwords added
+    ///   later. Idempotent; a no-op on other platforms or when the file is
+    ///   missing.
+    /// </summary>
     class procedure HardenPasswords(); static;
-    /// <summary>Full path of the configuration file.</summary>
+
+    /// <summary>
+    ///   Full path of the configuration file.
+    /// </summary>
     class function ConfigFileName(): string; static;
-    /// <summary>Names of all configured databases (ini section names).</summary>
+
+    /// <summary>
+    ///   Names of all configured databases (ini section names).
+    /// </summary>
     class function GetNames(): TArray<string>; static;
-    /// <summary>Non-secret info for a configured database.</summary>
+
+    /// <summary>
+    ///   Non-secret info for a configured database.
+    /// </summary>
     class function GetInfo(const AName: string): TDatabaseInfo; static;
-    /// <summary>Create, configure and open the manager for a configured database.</summary>
-    /// <exception cref="Exception">Raised when the file, section or type is missing.</exception>
+
+    /// <summary>
+    ///   Create, configure and open the manager for a configured database.
+    /// </summary>
+    /// <exception cref="Exception">
+    ///   Raised when the file, section or type is missing.
+    /// </exception>
     class function Open(const AName: string): IDatabaseManager; static;
   end;
 
@@ -218,10 +242,15 @@ begin
     Result := TWritePolicy.Deny;
 end;
 
-/// <summary>Resolve a Password directive value of the form "&lt;scheme&gt;:&lt;arg&gt;".
-/// A scheme prefix is mandatory. Add new schemes (e.g. aes) here.</summary>
-/// <param name="AIsCleartext">True when the directive still holds the secret in
-/// cleartext (<c>plain:</c>), i.e. the caller should seal it on disk.</param>
+/// <summary>
+///   Resolve a Password directive value of the form
+///   "&lt;scheme&gt;:&lt;arg&gt;". A scheme prefix is mandatory. Add new
+///   schemes (e.g. aes) here.
+/// </summary>
+/// <param name="AIsCleartext">
+///   True when the directive still holds the secret in cleartext (<c>plain:</c>),
+///   i.e. the caller should seal it on disk.
+/// </param>
 function ResolvePassword(const AValue: string; out AIsCleartext: Boolean): string;
 var
   LSepPos: Integer;

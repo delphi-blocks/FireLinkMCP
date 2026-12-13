@@ -9,7 +9,6 @@
 {  SPDX-License-Identifier: MIT                                                }
 {                                                                              }
 {******************************************************************************}
-
 unit FireLink.Database.Resources;
 
 interface
@@ -39,9 +38,10 @@ const
 
 type
   /// <summary>
-  ///   The schema of the configured databases as MCP resources: the same readable text the metadata tools answer
-  ///   with, addressable by URI so a client can attach it to a conversation. The text is produced by
-  ///   <see cref="TDatabaseTools"/>, so a resource and its tool never disagree.
+  ///   The schema of the configured databases as MCP resources: the same
+  ///   readable text the metadata tools answer with, addressable by URI so a
+  ///   client can attach it to a conversation. The text is produced by <see
+  ///   cref="TDatabaseTools" />, so a resource and its tool never disagree.
   /// </summary>
   TDatabaseResources = class
   public

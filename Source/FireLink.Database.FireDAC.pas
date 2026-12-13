@@ -9,7 +9,6 @@
 {  SPDX-License-Identifier: MIT                                                }
 {                                                                              }
 {******************************************************************************}
-
 unit FireLink.Database.FireDAC;
 
 interface
@@ -21,22 +20,24 @@ uses
 
 type
   /// <summary>
-  ///   FireDAC-based implementation of <see cref="IDatabaseManager"/>. Owns a
+  ///   FireDAC-based implementation of <see cref="IDatabaseManager" />. Owns a
   ///   single <c>TFDConnection</c> that is opened lazily on first use. Concrete
   ///   databases are provided by the thin subclasses below, each supplying its
-  ///   own <see cref="DefaultDriverID"/>.
+  ///   own <see cref="DefaultDriverID" />.
   /// </summary>
   TFireDACDatabaseManager = class abstract(TDatabaseManagerBase)
   private
     FConnection: TFDConnection;
 
     /// <summary>
-    ///   Guards <see cref="FActive"/>: Cancel reads it from another thread while the statement runs.
+    ///   Guards <see cref="FActive" />: Cancel reads it from another thread
+    ///   while the statement runs.
     /// </summary>
     FActiveLock: TObject;
 
     /// <summary>
-    ///   The statement running right now, which Cancel aborts; nil between statements.
+    ///   The statement running right now, which Cancel aborts; nil between
+    ///   statements.
     /// </summary>
     FActive: TFDQuery;
 
@@ -44,63 +45,115 @@ type
     ///   Publishes (or, with nil, withdraws) the statement Cancel may abort.
     /// </summary>
     procedure SetActive(AQuery: TFDQuery);
-    /// <summary>Run a query and return the first column of every row.</summary>
+
+    /// <summary>
+    ///   Run a query and return the first column of every row.
+    /// </summary>
     function RunNameList(const ASQL: string): TArray<string>;
-    /// <summary>Run a query and concatenate the first column of every row,
-    /// separated by <see cref="SourceSeparator"/>.</summary>
+
+    /// <summary>
+    ///   Run a query and concatenate the first column of every row, separated
+    ///   by <see cref="SourceSeparator" />.
+    /// </summary>
     function RunSourceText(const ASQL: string): string;
-    /// <summary>Run a two-column query into a case-insensitive name->value map.</summary>
+
+    /// <summary>
+    ///   Run a two-column query into a case-insensitive name-&gt;value map.
+    /// </summary>
     function RunKeyValue(const ASQL: string): TDictionary<string, string>;
-    /// <summary>True when a qualified relation name belongs to one of the
-    /// backend's <see cref="SystemSchemas"/> and must be hidden.</summary>
+
+    /// <summary>
+    ///   True when a qualified relation name belongs to one of the backend's
+    ///   <see cref="SystemSchemas" /> and must be hidden.
+    /// </summary>
     function IsSystemRelation(const AName: string): Boolean;
-    /// <summary>Point the FireDAC driver definition of <paramref name="ADriverID"/>
-    /// at an explicit client library. <c>VendorLib</c> is a driver-level setting,
-    /// so it is ignored among the connection parameters and must be applied here.
+
+    /// <summary>
+    ///   Point the FireDAC driver definition of <paramref name="ADriverID" />
+    ///   at an explicit client library. <c>VendorLib</c> is a driver-level
+    ///   setting, so it is ignored among the connection parameters and must be
+    ///   applied here.
     /// </summary>
     procedure ApplyVendorLib(const ADriverID, APath: string);
   protected
-    /// <summary>Open the connection if needed and return it.</summary>
+
+    /// <summary>
+    ///   Open the connection if needed and return it.
+    /// </summary>
     function EnsureOpen(): TFDConnection;
-    /// <summary>FireDAC DriverID for this database (e.g. <c>FB</c>, <c>PG</c>).
-    /// Used unless the configuration provides an explicit <c>DriverID</c>.</summary>
+
+    /// <summary>
+    ///   FireDAC DriverID for this database (e.g. <c>FB</c>, <c>PG</c>). Used
+    ///   unless the configuration provides an explicit <c>DriverID</c>.
+    /// </summary>
     function DefaultDriverID(): string; virtual; abstract;
-    /// <summary>FireDAC <c>CharacterSet</c> applied when the configuration does
-    /// not set one. Empty (default) leaves the connection charset untouched.</summary>
+
+    /// <summary>
+    ///   FireDAC <c>CharacterSet</c> applied when the configuration does not
+    ///   set one. Empty (default) leaves the connection charset untouched.
+    /// </summary>
     function DefaultCharacterSet(): string; virtual;
-    /// <summary>SQL yielding object names in the first column. Return an empty
-    /// string when the kind is unsupported for this database.</summary>
+
+    /// <summary>
+    ///   SQL yielding object names in the first column. Return an empty string
+    ///   when the kind is unsupported for this database.
+    /// </summary>
     function SQLObjectNames(AKind: TDBObjectKind; const ATableFilter: string): string; virtual;
-    /// <summary>SQL yielding the object source in the first column (one or more
-    /// rows). Return an empty string when the kind is unsupported.</summary>
+
+    /// <summary>
+    ///   SQL yielding the object source in the first column (one or more rows).
+    ///   Return an empty string when the kind is unsupported.
+    /// </summary>
     function SQLObjectSource(AKind: TDBObjectKind; const AName: string): string; virtual;
-    /// <summary>Separator used to join multi-row source results.</summary>
+
+    /// <summary>
+    ///   Separator used to join multi-row source results.
+    /// </summary>
     function SourceSeparator(): string; virtual;
-    /// <summary>Schemas holding the backend's own catalog objects, which
-    /// <see cref="GetRelations"/> filters out of the relation list. Empty
-    /// (default) = the backend exposes no system schema through its metadata.
+
+    /// <summary>
+    ///   Schemas holding the backend's own catalog objects, which <see
+    ///   cref="GetRelations" /> filters out of the relation list. Empty
+    ///   (default) = the backend exposes no system schema through its metadata.
     /// </summary>
     function SystemSchemas(): TArray<string>; virtual;
-    /// <summary>SQL predicate excluding <see cref="SystemSchemas"/> from the
-    /// given schema column, e.g. <c>n.nspname NOT IN ('pg_catalog', ...)</c>.
-    /// Yields an always-true predicate when the backend declares no system
-    /// schema, so it can be concatenated into a WHERE clause unconditionally.
+
+    /// <summary>
+    ///   SQL predicate excluding <see cref="SystemSchemas" /> from the given
+    ///   schema column, e.g. <c>n.nspname NOT IN ('pg_catalog', ...)</c>.
+    ///   Yields an always-true predicate when the backend declares no system
+    ///   schema, so it can be concatenated into a WHERE clause unconditionally.
     /// </summary>
     function SystemSchemaFilter(const AColumn: string): string;
-    /// <summary>SQL yielding <c>(relation_name, comment)</c> rows for tables or
-    /// views. Empty (default) means the backend has no comments.</summary>
+
+    /// <summary>
+    ///   SQL yielding <c>(relation_name, comment)</c> rows for tables or views.
+    ///   Empty (default) means the backend has no comments.
+    /// </summary>
     function SQLRelationComments(AKind: TRelationKind): string; virtual;
-    /// <summary>SQL yielding <c>(column_name, comment)</c> rows for a relation.
-    /// Empty (default) means the backend has no comments.</summary>
+
+    /// <summary>
+    ///   SQL yielding <c>(column_name, comment)</c> rows for a relation. Empty
+    ///   (default) means the backend has no comments.
+    /// </summary>
     function SQLColumnComments(const ARelation: string): string; virtual;
-    /// <summary>SQL yielding <c>(index_name, comment)</c> rows for a table's
-    /// indexes. Empty (default) means the backend has no index comments.</summary>
+
+    /// <summary>
+    ///   SQL yielding <c>(index_name, comment)</c> rows for a table's indexes.
+    ///   Empty (default) means the backend has no index comments.
+    /// </summary>
     function SQLIndexComments(const ATable: string): string; virtual;
-    /// <summary>SQL yielding <c>(index_name, expression)</c> rows for expression
-    /// (functional) indexes. Empty (default) = not exposed by this backend.</summary>
+
+    /// <summary>
+    ///   SQL yielding <c>(index_name, expression)</c> rows for expression
+    ///   (functional) indexes. Empty (default) = not exposed by this backend.
+    /// </summary>
     function SQLIndexExpressions(const ATable: string): string; virtual;
-    /// <summary>SQL yielding <c>(index_name, predicate)</c> rows for partial
-    /// indexes. Empty (default) = the backend has no partial indexes.</summary>
+
+    /// <summary>
+    ///   SQL yielding <c>(index_name, predicate)</c> rows for partial indexes.
+    ///   Empty (default) = the backend has no partial indexes.
+    /// </summary>
     function SQLIndexFilters(const ATable: string): string; virtual;
   public
     procedure AfterConstruction(); override;

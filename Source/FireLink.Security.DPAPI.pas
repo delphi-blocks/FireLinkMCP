@@ -9,7 +9,6 @@
 {  SPDX-License-Identifier: MIT                                                }
 {                                                                              }
 {******************************************************************************}
-
 unit FireLink.Security.DPAPI;
 
 {
@@ -28,18 +27,26 @@ uses
   System.SysUtils;
 
 type
-  /// <summary>Raised when a DPAPI operation fails or is unavailable.</summary>
+  /// <summary>
+  ///   Raised when a DPAPI operation fails or is unavailable.
+  /// </summary>
   EDPAPIError = class(Exception);
 
-/// <summary>True only on Windows, where DPAPI is available.</summary>
+/// <summary>
+///   True only on Windows, where DPAPI is available.
+/// </summary>
 function DPAPIAvailable(): Boolean;
 
-/// <summary>Encrypt <paramref name="APlainText"/> (user scope) and return the
-/// resulting blob as a Base64 string suitable for storing in a text file.</summary>
+/// <summary>
+///   Encrypt <paramref name="APlainText" /> (user scope) and return the
+///   resulting blob as a Base64 string suitable for storing in a text file.
+/// </summary>
 function DPAPIProtect(const APlainText: string): string;
 
-/// <summary>Decrypt a Base64 blob previously produced by <see cref="DPAPIProtect"/>.
-/// Succeeds only for the same Windows user on the same machine.</summary>
+/// <summary>
+///   Decrypt a Base64 blob previously produced by <see cref="DPAPIProtect" />.
+///   Succeeds only for the same Windows user on the same machine.
+/// </summary>
 function DPAPIUnprotect(const ABase64Blob: string): string;
 
 implementation
