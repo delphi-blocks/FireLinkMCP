@@ -17,7 +17,12 @@ interface
 uses
   System.Classes, System.SysUtils,
 
+  JRPC.Classes,
+
   MCPConnect.MCP.Attributes,
+  MCPConnect.MCP.Types.Errors,
+  MCPConnect.MCP.Types.Tools,
+  MCPConnect.MCP.Response,
 
   FireLink.Database.Intf;
 
@@ -26,68 +31,94 @@ type
   /// <c>%USERPROFILE%\.FireLink\databases.ini</c>. Depends only on <see cref="IDatabaseManager"/>
   /// and the catalog, never on a specific data-access component.</summary>
   TDatabaseTools = class
+  private
+    /// <summary>
+    ///   The tools/call request being served: its requestState and inputResponses carry the confirmation round trip
+    ///   of <c>execute_command</c>.
+    /// </summary>
+    [Context] FParams: TCallToolRequestParams;
+
+    /// <summary>
+    ///   What the client declared it can do, or nil when it declared nothing (a pre-2026 client).
+    /// </summary>
+    [Context([TContextOption.Optional])] FCapabilities: TMCPDeclaredCapabilities;
+
+    /// <summary>
+    ///   Whether the client can show an elicitation form, so the user can be asked to confirm a statement.
+    /// </summary>
+    function CanAskUser: Boolean;
+
+    /// <summary>
+    ///   Runs ASQL on ADatabase and reports the rows affected, or the error as text.
+    /// </summary>
+    function RunCommand(const ADatabase, ASQL: string): string;
   public
-    [McpTool('list_databases', 'List the databases configured on this server (from %USERPROFILE%\.FireLink\databases.ini)')]
+    [McpTool('list_databases', 'List the databases configured on this server (from %USERPROFILE%\.FireLink\databases.ini)', 'readonly,idempotent')]
     function ListDatabases: string;
 
-    [McpTool('execute_query', 'Run a SELECT query on a configured database and return the rows as JSON')]
+    [McpTool('execute_query', 'Run a SELECT query on a configured database and return the rows as JSON', 'readonly')]
     function ExecuteQuery(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string;
       [McpParam('sql', 'The SQL SELECT statement to run')] const ASQL: string;
       [McpParam('maxRows', 'Maximum number of rows to return, if you don''t know use 100')] const AMaxRows: string
     ): string;
 
-    [McpTool('execute_command', 'Run a non-query statement (INSERT/UPDATE/DELETE/DDL) on a configured database. Always ask the user for explicit confirmation before running any statement that modifies data or metadata (INSERT, UPDATE, DELETE, ALTER, CREATE, DROP, TRUNCATE, etc.)')]
+    /// <summary>
+    ///   Runs a statement under the database's <c>Writes</c> policy. With <c>confirm</c> and a client that can show
+    ///   a form, the first call answers with an elicitation (MRTR) and the statement runs only on the retry that
+    ///   carries the user's yes.
+    /// </summary>
+    [McpTool('execute_command', 'Run a non-query statement (INSERT/UPDATE/DELETE/DDL) on a configured database. Always ask the user for explicit confirmation before running any statement that modifies data or metadata (INSERT, UPDATE, DELETE, ALTER, CREATE, DROP, TRUNCATE, etc.), unless the server asks the user itself', 'destructive')]
     function ExecuteCommand(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string;
       [McpParam('sql', 'The SQL statement to run')] const ASQL: string
-    ): string;
+    ): TMCPResponse<string>;
 
-    [McpTool('list_tables', 'List the tables of a configured database, each with its comment when available')]
+    [McpTool('list_tables', 'List the tables of a configured database, each with its comment when available', 'readonly,idempotent')]
     function ListTables(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string
     ): string;
 
-    [McpTool('list_views', 'List the views of a configured database, each with its comment when available')]
+    [McpTool('list_views', 'List the views of a configured database, each with its comment when available', 'readonly,idempotent')]
     function ListViews(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string
     ): string;
 
-    [McpTool('get_table_metadata', 'Get a table''s columns (type, nullability, comment) plus its primary key and foreign keys')]
+    [McpTool('get_table_metadata', 'Get a table''s columns (type, nullability, comment) plus its primary key and foreign keys', 'readonly,idempotent')]
     function GetTableMetadata(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string;
       [McpParam('table', 'The table name (use list_tables to discover them)')] const ATable: string
     ): string;
 
-    [McpTool('get_view_metadata', 'Get a view''s columns (type, nullability, comment)')]
+    [McpTool('get_view_metadata', 'Get a view''s columns (type, nullability, comment)', 'readonly,idempotent')]
     function GetViewMetadata(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string;
       [McpParam('view', 'The view name (use list_views to discover them)')] const AView: string
     ): string;
 
-    [McpTool('list_indexes', 'List the indexes of a table, each with its columns, uniqueness and comment when available')]
+    [McpTool('list_indexes', 'List the indexes of a table, each with its columns, uniqueness and comment when available', 'readonly,idempotent')]
     function ListIndexes(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string;
       [McpParam('table', 'The table name (use list_tables to discover them)')] const ATable: string
     ): string;
 
-    [McpTool('list_procedures', 'List the stored procedures/functions of a configured database')]
+    [McpTool('list_procedures', 'List the stored procedures/functions of a configured database', 'readonly,idempotent')]
     function ListProcedures(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string
     ): string;
 
-    [McpTool('list_triggers', 'List the triggers of a configured database, all of them or filtered by table')]
+    [McpTool('list_triggers', 'List the triggers of a configured database, all of them or filtered by table', 'readonly,idempotent')]
     function ListTriggers(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string;
       [McpParam('table', 'Restrict to triggers of this table; leave empty for all triggers')] const ATable: string
     ): string;
 
-    [McpTool('list_packages', 'List the packages of a configured database (Oracle only)')]
+    [McpTool('list_packages', 'List the packages of a configured database (Oracle only)', 'readonly,idempotent')]
     function ListPackages(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string
     ): string;
 
-    [McpTool('get_source', 'Get the source/DDL of a stored procedure, trigger or package')]
+    [McpTool('get_source', 'Get the source/DDL of a stored procedure, trigger or package', 'readonly,idempotent')]
     function GetSource(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string;
       [McpParam('objectType', 'One of: procedure, trigger, package')] const AObjectType: string;
@@ -98,10 +129,45 @@ type
 implementation
 
 uses
+  System.Hash,
+
   FireLink.Database.Catalog;
 
 const
   DEFAULT_MAX_ROWS = 100;
+
+  /// <summary>
+  ///   The key the confirmation form of execute_command is filed under; the client answers under the same one.
+  /// </summary>
+  CONFIRM_KEY = 'run';
+
+  /// <summary>
+  ///   How much of a statement the confirmation form shows before it cuts it short.
+  /// </summary>
+  CONFIRM_SQL_PREVIEW = 2000;
+
+type
+  /// <summary>
+  ///   What the confirmation round trip of execute_command carries in its requestState: the database and a hash of
+  ///   the statement the user was shown. The state is signed and checked against the retry's arguments, so a yes
+  ///   given to one statement cannot run another.
+  /// </summary>
+  TCommandConfirmation = record
+    Database: string;
+    SQLHash: string;
+  end;
+
+var
+  /// <summary>
+  ///   The key requestStates are signed with. Random per process: a confirmation is good only for the server that
+  ///   asked for it, and no secret lives in the source.
+  /// </summary>
+  GStateSecret: string;
+
+function HashSQL(const ASQL: string): string;
+begin
+  Result := THashSHA2.GetHashString(ASQL);
+end;
 
 function FormatNameList(const ATitle: string; const ANames: TArray<string>): string;
 begin
@@ -140,13 +206,18 @@ begin
   LBuilder := TStringBuilder.Create;
   try
     LBuilder.AppendLine('Configured databases. Pass the exact quoted name as the ' +
-      '"database" argument of the other tools (execute_query, get_metadata, ...):');
+      '"database" argument of the other tools (execute_query, list_tables, get_table_metadata, ...):');
     LBuilder.AppendLine;
     for var LName in LNames do
     begin
       LInfo := TDatabaseCatalog.GetInfo(LName);
       LBuilder.Append('- name="').Append(LInfo.Name).Append('"');
       LBuilder.Append('  type=').Append(LInfo.DBType);
+      case LInfo.Writes of
+        TWritePolicy.Allow: LBuilder.Append('  writes=allow');
+        TWritePolicy.Confirm: LBuilder.Append('  writes=confirm');
+        TWritePolicy.Deny: LBuilder.Append('  writes=deny (read-only)');
+      end;
       if LInfo.Description <> '' then
         LBuilder.Append('  description=').Append(LInfo.Description);
       LBuilder.AppendLine;
@@ -173,7 +244,60 @@ begin
   end;
 end;
 
-function TDatabaseTools.ExecuteCommand(const ADatabase, ASQL: string): string;
+function TDatabaseTools.CanAskUser: Boolean;
+begin
+  Result := Assigned(FCapabilities) and (TMCPClientCapability.ElicitationForm in FCapabilities.Declared);
+end;
+
+function TDatabaseTools.ExecuteCommand(const ADatabase, ASQL: string): TMCPResponse<string>;
+var
+  LConfirmation: TCommandConfirmation;
+begin
+  var LInfo := TDatabaseCatalog.GetInfo(ADatabase);
+  if LInfo.DBType = '' then
+    Exit(TMCPResponse<string>.Value(Format('Command FAILED on "%s": no such database is configured.', [ADatabase])));
+
+  case LInfo.Writes of
+    TWritePolicy.Allow:
+      Exit(TMCPResponse<string>.Value(RunCommand(ADatabase, ASQL)));
+
+    TWritePolicy.Deny:
+      Exit(TMCPResponse<string>.Value(Format('Command REFUSED on "%s": the database is configured with Writes=deny ' +
+        '(read-only), so this server runs no statement on it.', [ADatabase])));
+  end;
+
+  // Writes=confirm, but the client cannot show a form: the tool description asks the model to confirm instead
+  if not CanAskUser then
+    Exit(TMCPResponse<string>.Value(RunCommand(ADatabase, ASQL)));
+
+  // First round: nothing runs yet. Ask, and carry what was asked about in a signed state
+  if FParams.RequestState.GetValueOrDefault.IsEmpty then
+  begin
+    LConfirmation.Database := ADatabase;
+    LConfirmation.SQLHash := HashSQL(ASQL);
+
+    var LPreview := ASQL;
+    if Length(LPreview) > CONFIRM_SQL_PREVIEW then
+      LPreview := Copy(LPreview, 1, CONFIRM_SQL_PREVIEW) + #13#10'... (' + IntToStr(Length(ASQL)) + ' characters in all)';
+
+    Exit(TMCPResponse<string>.Needs(
+      TMCPInput.New(TMCPRequestState.EncodeStruct<TCommandConfirmation>(LConfirmation, GStateSecret))
+        .Confirm(CONFIRM_KEY, Format('Run this statement on "%s"?'#13#10#13#10'%s', [ADatabase, LPreview]))));
+  end;
+
+  // The retry: the state must be ours, and about this very database and statement
+  if not FParams.TryStateAsStruct<TCommandConfirmation>(GStateSecret, LConfirmation) or
+    not SameText(LConfirmation.Database, ADatabase) or (LConfirmation.SQLHash <> HashSQL(ASQL)) then
+    Exit(TMCPResponse<string>.Ready(TCallToolReply.Fail('This confirmation was given for another statement. ' +
+      'Nothing was executed.')));
+
+  if not Assigned(FParams.InputResponses) or not FParams.InputResponses.Confirmed(CONFIRM_KEY) then
+    Exit(TMCPResponse<string>.Value(Format('Command NOT executed on "%s": the user did not confirm it.', [ADatabase])));
+
+  Result := TMCPResponse<string>.Value(RunCommand(ADatabase, ASQL));
+end;
+
+function TDatabaseTools.RunCommand(const ADatabase, ASQL: string): string;
 begin
   try
     var LManager := TDatabaseCatalog.Open(ADatabase);
@@ -482,5 +606,8 @@ begin
       Result := Format('Get source FAILED on "%s": %s', [ADatabase, E.Message]);
   end;
 end;
+
+initialization
+  GStateSecret := TGUID.NewGuid.ToString + TGUID.NewGuid.ToString;
 
 end.

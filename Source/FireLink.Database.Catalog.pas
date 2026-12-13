@@ -18,12 +18,37 @@ uses
   System.Classes, System.SysUtils,
   FireLink.Database.Intf;
 
+{$SCOPEDENUMS ON}
+
 type
-  /// <summary>Non-secret summary of a configured database, for listing.</summary>
+  /// <summary>
+  ///   What <c>execute_command</c> may do on a database: the <c>Writes</c> key of its section.
+  /// </summary>
+  TWritePolicy = (
+    /// <summary>
+    ///   Statements run without asking.
+    /// </summary>
+    Allow,
+
+    /// <summary>
+    ///   The user confirms each statement through an elicitation form, when the client supports one.
+    ///   The default.
+    /// </summary>
+    Confirm,
+
+    /// <summary>
+    ///   Statements are refused: the database is read-only for this server.
+    /// </summary>
+    Deny);
+
+  /// <summary>
+  ///   Non-secret summary of a configured database, for listing.
+  /// </summary>
   TDatabaseInfo = record
     Name: string;
     DBType: string;
     Description: string;
+    Writes: TWritePolicy;
   end;
 
   /// <summary>
@@ -78,6 +103,7 @@ const
   META_TYPE = 'Type';
   META_PASSWORD = 'Password';
   META_DESCRIPTION = 'Description';
+  META_WRITES = 'Writes';
 
   // Password handling. The Password directive value always carries a scheme
   // prefix: "<scheme>:<arg>". Add new schemes in ResolvePassword.
@@ -96,7 +122,7 @@ const
     ';',
     '; One [section] per database. The section name is the "database" argument used',
     '; by the MCP tools (list_databases / execute_query / execute_command /',
-    '; get_metadata).',
+    '; list_tables / get_table_metadata / ...).',
     ';',
     '; Meta keys (consumed by the server, NOT passed to the connection):',
     ';   Type         required. Registered database-type key: sqlite | firebird |',
@@ -113,6 +139,12 @@ const
     ';                                 blob is bound to THIS Windows user and machine,',
     ';                                 so it is not portable to another account/PC.',
     ';   Description  optional. Free text shown by list_databases.',
+    ';   Writes       optional. What execute_command may do on this database:',
+    ';                  confirm  (default) the user approves each statement in a',
+    ';                           form shown by the MCP client. A client that cannot',
+    ';                           show one runs the statement as with allow.',
+    ';                  allow    statements run without asking',
+    ';                  deny     statements are refused (read-only database)',
     ';',
     '; Every other key is passed verbatim to the connection as a FireDAC parameter',
     '; (Server, Database, Port, User_Name, Protocol, ...), with one exception:',
@@ -168,7 +200,22 @@ function IsMetaKey(const AKey: string): Boolean;
 begin
   Result := SameText(AKey, META_TYPE) or
             SameText(AKey, META_PASSWORD) or
-            SameText(AKey, META_DESCRIPTION);
+            SameText(AKey, META_DESCRIPTION) or
+            SameText(AKey, META_WRITES);
+end;
+
+/// <summary>
+///   The policy a <c>Writes</c> value names. Empty means <see cref="TWritePolicy.Confirm"/>; a value that names no policy
+///   means <see cref="TWritePolicy.Deny"/>, so a typo never opens a database to unconfirmed writes.
+/// </summary>
+function ParseWritePolicy(const AValue: string): TWritePolicy;
+begin
+  if (AValue = '') or SameText(AValue, 'confirm') then
+    Result := TWritePolicy.Confirm
+  else if SameText(AValue, 'allow') then
+    Result := TWritePolicy.Allow
+  else
+    Result := TWritePolicy.Deny;
 end;
 
 /// <summary>Resolve a Password directive value of the form "&lt;scheme&gt;:&lt;arg&gt;".
@@ -313,6 +360,7 @@ begin
     Result.Name := AName;
     Result.DBType := LIni.ReadString(AName, META_TYPE, '');
     Result.Description := LIni.ReadString(AName, META_DESCRIPTION, '');
+    Result.Writes := ParseWritePolicy(LIni.ReadString(AName, META_WRITES, ''));
   finally
     LIni.Free;
   end;

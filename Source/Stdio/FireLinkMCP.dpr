@@ -20,10 +20,8 @@ program FireLinkMCP;
 
 uses
   System.SysUtils,
-  MCPConnect.JRPC.Server,
   MCPConnect.MCP.Server.Api,
   MCPConnect.Configuration.MCP,
-  MCPConnect.Configuration.Session,
   MCPConnect.Configuration.Auth,
   MCPConnect.Content.Writers.RTL,
   MCPConnect.Content.Writers.VCL,
@@ -37,12 +35,12 @@ uses
 
 procedure StartServer;
 var
-  LStdioServer: TJRPCStdioServer;
+  LStdioServer: TMCPStdioServer;
 begin
 
-  LStdioServer := TJRPCStdioServer.Create(nil);
+  LStdioServer := TMCPStdioServer.Create(nil);
   try
-    TServerConfigurator.ConfigureServer(LStdioServer.JRPCServer);
+    TServerConfigurator.ConfigureServer(LStdioServer.MCPServer);
     LStdioServer.StartServerAndWait;
   finally
     LStdioServer.Free;

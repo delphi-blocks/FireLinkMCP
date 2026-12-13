@@ -21,10 +21,8 @@ uses
   IdContext, IdBaseComponent, IdComponent, IdCustomTCPServer,
   IdCustomHTTPServer, IdHTTPServer,
 
-  MCPConnect.JRPC.Server,
   MCPConnect.MCP.Server.Api,
   MCPConnect.Configuration.MCP,
-  MCPConnect.Configuration.Session,
   MCPConnect.Configuration.Auth,
   MCPConnect.Content.Writers.RTL,
   MCPConnect.Content.Writers.VCL,
@@ -42,7 +40,7 @@ type
     procedure ButtonStartClick(Sender: TObject);
     procedure ButtonStopClick(Sender: TObject);
   private
-    FHTTPServer: TJRPCIndyServer;
+    FHTTPServer: TMCPIndyServer;
 
     procedure StartServer;
   public
@@ -81,8 +79,8 @@ end;
 
 procedure TfrmMain.FormCreate(Sender: TObject);
 begin
-  FHTTPServer := TJRPCIndyServer.Create(Self);
-  TServerConfigurator.ConfigureServer(FHTTPServer.JRPCServer);
+  FHTTPServer := TMCPIndyServer.Create(Self);
+  TServerConfigurator.ConfigureServer(FHTTPServer.MCPServer);
 
   StartServer;
 end;

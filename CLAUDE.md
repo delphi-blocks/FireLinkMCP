@@ -27,10 +27,10 @@ Shared units live in `Source\`; each transport is a thin `.dpr` in its own subfo
 
 ## Two transports, one shared core
 
-- **`Source\Stdio\FireLinkMCP.dpr`** — console app, MCP over stdio (`TJRPCStdioServer`). This is what an MCP client launches as a subprocess.
-- **`Source\Indy\FireLinkMCPIndy.dpr`** — VCL GUI app, MCP over HTTP via Indy (`TJRPCIndyServer`); `FireLink.Form.Console.pas` is the form that starts/stops the listener and picks a port. Useful for browser/HTTP testing.
+- **`Source\Stdio\FireLinkMCP.dpr`** — console app, MCP over stdio (`TMCPStdioServer`). This is what an MCP client launches as a subprocess.
+- **`Source\Indy\FireLinkMCPIndy.dpr`** — VCL GUI app, MCP over HTTP via Indy (`TMCPIndyServer`); `FireLink.Form.Console.pas` is the form that starts/stops the listener and picks a port. Useful for browser/HTTP testing.
 
-Both call the **single point of configuration**: `TServerConfigurator.ConfigureServer` in `FireLink.Config.pas` — server metadata, `[Tools, Resources]` capabilities, icon folder (`<exe dir>\data\icons`), CORS, content writers, and `RegisterClass(TDatabaseTools)`. It also calls `TDatabaseCatalog.EnsureConfigFile` at startup. Any change there applies to both transports automatically; adding a transport = new `.dpr` that calls `ConfigureServer`. An auth-token plugin block is present but commented out.
+Both call the **single point of configuration**: `TServerConfigurator.ConfigureServer` in `FireLink.Config.pas` — server metadata, `[Tools, Resources]` capabilities, icon folder (`<exe dir>\data\icons`), CORS, content writers, and `RegisterClass(TDatabaseTools)`, plus the `IMCPLegacyConfig` plugin (see below). It also calls `TDatabaseCatalog.EnsureConfigFile` at startup. Any change there applies to both transports automatically; adding a transport = new `.dpr` that calls `ConfigureServer`. An auth-token plugin block is present but commented out.
 
 ### Note on the rename / de-scoping
 
@@ -113,7 +113,7 @@ Lives in the user's home (outside the repo), located via `GetEnvironmentVariable
 `CONFIG_FOLDER = '.FireLink'`. Auto-created with commented examples on first server start (see
 `EnsureConfigFile` above); existing files are never overwritten. One `[section]` per database (the
 section name is the `database` tool argument). Meta keys consumed by the catalog: `Type` (factory key,
-required), `Password` (optional), `Description` (optional). Every other key is passed verbatim as a
+required), `Password` (optional), `Description` (optional), `Writes` (optional, see below). Every other key is passed verbatim as a
 FireDAC connection parameter.
 
 **Password** is an optional directive whose value **must** carry a scheme prefix, resolved at connect
@@ -139,16 +139,31 @@ below:
 
 `list_databases` never reads the `Password` directive, so it never exposes secrets.
 
-No gating between read and write: `execute_query` and `execute_command` both work on any configured
-connection.
+**Write policy.** `Writes=confirm|allow|deny` (parsed into `TWritePolicy` by the catalog; empty = `confirm`,
+an unknown value = `deny`) governs `execute_command` only; `execute_query` is never gated. With `confirm`, when
+the client declares `ElicitationForm` (`[Context] TMCPDeclaredCapabilities`), the first call returns an MRTR
+input-required result (`TMCPInput.Confirm`) and the statement runs only on the retry that carries a yes. The
+`requestState` holds the database + SHA-256 of the SQL, signed with a per-process random secret (`GStateSecret`),
+and is checked against the retry's arguments so a yes cannot be replayed on another statement. A client that
+cannot show a form (any pre-2026 client, e.g. Claude Code over the legacy handshake) falls back to running the
+statement; the tool description still tells the model to ask the user first.
+
+Tool annotations: `execute_command` is tagged `destructive`, `execute_query` `readonly`, every other tool
+`readonly,idempotent`.
 
 ## Building
 
 Requires the RAD Studio IDE toolchain (**BDS 37.0 / Delphi 13**, Win32). The only direct dependency
-is **MCPConnect** (`C:\Progetti\MCPConnect\Source`); it in turn pulls in `Neon` (JSON serialization,
-`C:\Progetti\MCPConnect\Libs\neon\Source`) and `Logify` (logging, `C:\Progetti\Logify\Source`). None
-of them are vendored or on project-relative paths — they all resolve from the global IDE library
-path.
+is **MCPConnect**, implementing MCP revision **2026-07-28**, expected as a sibling checkout at
+`..\MCPConnect` (i.e. next to this repo). Both `.dproj` files put it on `DCC_UnitSearchPath`
+(`..\..\..\MCPConnect\Source` plus its bundled `Libs\{JRPC,Neon,Logify,JWT,WalKey}\Source`); nothing is
+vendored and nothing comes from the global IDE library path.
+
+MCPConnect 2026 renamed the server classes: `TMCPServer` (`MCPConnect.MCP.Server`),
+`TMCPStdioServer` / `TMCPIndyServer`, reached through `.MCPServer`. Enums are scoped
+(`TMCPCapability.Tools`). Because 2026-07-28 drops the `initialize` handshake and Claude Code over
+stdio still opens with it by default, `ConfigureServer` enables `IMCPLegacyConfig` — **keep it on**,
+or pre-2026 clients get *Method Not Found* on their first message.
 
 Build the whole group or a single project with MSBuild:
 
@@ -160,7 +175,22 @@ msbuild Source\Indy\FireLinkMCPIndy.dproj  /t:Build /p:config=Debug /p:platform=
 msbuild Source\Stdio\FireLinkMCP.dproj     /t:Build /p:config=Debug /p:platform=Win32
 ```
 
-There are **no automated tests** in this repo.
+### Tests
+
+DUnitX suite in `Tests\FireLink.Tests.Framework.dproj` (exe built into `Tests\Bin`; build with `DCC_Define=CI` so
+it does not wait for Enter). It needs no database server: SQLite is linked statically, so the tests run against
+temporary `.db` files.
+
+- `FireLink.Tests.Common` — `TTestHome` points `USERPROFILE` at a fresh temp folder for one test, so the catalog
+  reads a `databases.ini` of the test's own (never the user's); `CreateSampleSchema` builds the shared SQLite schema.
+- `FireLink.Tests.Catalog` — config template, sections, `Writes=` parsing, `Open` errors, DPAPI hardening.
+- `FireLink.Tests.SQLite` — the FireDAC manager: queries, rows affected, relations, columns, PK/FK, indexes
+  (unique, partial filter, expression), triggers.
+- `FireLink.Tests.Tools` — `TDatabaseTools` called directly; the `[Context]` fields are injected through RTTI to
+  drive the `execute_command` confirmation round trip (ask, yes, no, decline, replay on another statement or database,
+  forged state).
+
+A new test unit goes in both the `.dpr` uses clause and the `.dproj` `DCCReference` list.
 
 ### Dogfooding
 

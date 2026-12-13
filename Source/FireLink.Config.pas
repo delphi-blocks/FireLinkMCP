@@ -19,21 +19,19 @@ uses
   IdGlobal, IdContext, IdBaseComponent, IdComponent,
   IdCustomTCPServer, IdCustomHTTPServer, IdHTTPServer,
 
-  MCPConnect.JRPC.Server,
-  MCPConnect.Transport.Indy,
-
+  MCPConnect.MCP.Server,
   MCPConnect.MCP.Server.Api,
 
   MCPConnect.Configuration.MCP,
-  MCPConnect.Configuration.Session,
   MCPConnect.Configuration.Auth,
+  MCPConnect.Configuration.Legacy,
 
   MCPConnect.Content.Writers.RTL,
   MCPConnect.Content.Writers.VCL;
 
 type
   TServerConfigurator = class
-    class procedure ConfigureServer(AServer: TJRPCServer);
+    class procedure ConfigureServer(AServer: TMCPServer);
   end;
 
 implementation
@@ -45,7 +43,7 @@ uses
 
 { TServerConfigurator }
 
-class procedure TServerConfigurator.ConfigureServer(AServer: TJRPCServer);
+class procedure TServerConfigurator.ConfigureServer(AServer: TMCPServer);
 var
   LDataPath: string;
 begin
@@ -63,7 +61,7 @@ begin
       .Server
         .SetName('firelink-mcp-server')
         .SetVersion('2.0.0')
-        .SetCapabilities([Tools])
+        .SetCapabilities([TMCPCapability.Tools])
 
         .RegisterWriter(TMCPImageWriter)
         .RegisterWriter(TMCPPictureWriter)
@@ -80,6 +78,16 @@ begin
       .Tools
         .RegisterClass(TDatabaseTools)
       .BackToMCP
+    .BackToApp
+
+    // MCPConnect speaks MCP 2026-07-28, which has no initialize handshake.
+    // Clients still on 2025-06-18 / 2025-11-25 (Claude Code over stdio, by
+    // default) open with initialize: this plugin answers it and relaxes the
+    // header/_meta validation to Lenient. Results stay shaped as 2026-07-28.
+    .Plugin.Configure<IMCPLegacyConfig>
+      .SetEnabled(True)
+      .SetLogWarning(False)
+    .ApplyConfig
   ;
 end;
 
