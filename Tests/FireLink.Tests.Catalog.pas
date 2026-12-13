@@ -219,7 +219,7 @@ begin
 
   var LManager := TDatabaseCatalog.Open('db');
 
-  Assert.Contains(LManager.ExecuteQuery('SELECT COUNT(*) AS n FROM customers', 10), '3');
+  Assert.Contains(LManager.ExecuteQuery('SELECT COUNT(*) AS n FROM customers', 10).Rows, '3');
 end;
 
 procedure TDatabaseCatalogTest.TestHardenPasswordsSealsPlainPasswords;

@@ -110,6 +110,7 @@
         <DCCReference Include="FireLink.Tests.Catalog.pas"/>
         <DCCReference Include="FireLink.Tests.SQLite.pas"/>
         <DCCReference Include="FireLink.Tests.Tools.pas"/>
+        <DCCReference Include="FireLink.Tests.Server.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

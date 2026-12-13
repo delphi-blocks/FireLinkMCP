@@ -73,6 +73,25 @@ type
   ///   <see cref="TDatabaseFactory"/> and created by database-type key.
   /// </summary>
   /// <summary>
+  ///   A column of a query result: its name and the data-access component's name for its type.
+  /// </summary>
+  TDBQueryColumn = record
+    Name: string;
+    DataType: string;
+  end;
+
+  /// <summary>
+  ///   What a query answered: its columns, its rows as a JSON array of objects (text, so this unit needs no JSON
+  ///   library), how many rows that is, and whether the row cap cut the result short.
+  /// </summary>
+  TDBQueryResult = record
+    Columns: TArray<TDBQueryColumn>;
+    Rows: string;
+    RowCount: Integer;
+    Truncated: Boolean;
+  end;
+
+  /// <summary>
   ///   Called while a query fetches its rows, with the number fetched so far, and once more at the end with the final
   ///   count. Raising from it abandons the query: the exception reaches the caller of ExecuteQuery.
   /// </summary>
@@ -88,10 +107,10 @@ type
     /// <summary>Close the connection (no-op if already closed).</summary>
     procedure Close();
     /// <summary>
-    ///   Run a SELECT and return the rows as a JSON array of objects, capped to <paramref name="AMaxRows"/>.
-    ///   <paramref name="AOnRows"/>, when given, hears how many rows have been fetched.
+    ///   Run a SELECT and return its columns and its rows (a JSON array of objects), capped to
+    ///   <paramref name="AMaxRows"/>. <paramref name="AOnRows"/>, when given, hears how many rows have been fetched.
     /// </summary>
-    function ExecuteQuery(const ASQL: string; AMaxRows: Integer; const AOnRows: TDBRowsFetched = nil): string;
+    function ExecuteQuery(const ASQL: string; AMaxRows: Integer; const AOnRows: TDBRowsFetched = nil): TDBQueryResult;
     /// <summary>Run a non-query statement and return the number of affected rows.</summary>
     function ExecuteCommand(const ASQL: string): Integer;
     /// <summary>List the tables or the views of the database, each with its
@@ -128,7 +147,7 @@ type
     procedure Configure(const AName: string; const AParams: TStrings); virtual; abstract;
     procedure Open(); virtual; abstract;
     procedure Close(); virtual; abstract;
-    function ExecuteQuery(const ASQL: string; AMaxRows: Integer; const AOnRows: TDBRowsFetched = nil): string; virtual; abstract;
+    function ExecuteQuery(const ASQL: string; AMaxRows: Integer; const AOnRows: TDBRowsFetched = nil): TDBQueryResult; virtual; abstract;
     function ExecuteCommand(const ASQL: string): Integer; virtual; abstract;
     function GetRelations(AKind: TRelationKind): TArray<TDBRelationInfo>; virtual; abstract;
     function GetColumns(AKind: TRelationKind; const AName: string): TArray<TDBColumnInfo>; virtual; abstract;

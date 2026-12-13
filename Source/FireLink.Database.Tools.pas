@@ -15,9 +15,12 @@ unit FireLink.Database.Tools;
 interface
 
 uses
-  System.Classes, System.SysUtils,
+  System.Classes, System.SysUtils, System.JSON,
 
   JRPC.Classes,
+
+  Neon.Core.Attributes,
+  Neon.Core.Persistence.JSON.Schema,
 
   MCPConnect.MCP.Attributes,
   MCPConnect.MCP.Types.Base,
@@ -29,6 +32,78 @@ uses
   FireLink.Database.Intf;
 
 type
+  // The structured results of the tools: what "structuredContent" holds and what the "outputSchema" describes. Members
+  // are serialized camelCase, the server's default; the records of FireLink.Database.Intf are reused as they are.
+
+  /// <summary>
+  ///   One configured database, as list_databases describes it.
+  /// </summary>
+  TDatabaseItem = record
+    [JsonSchema('description=The name to pass as the database argument of the other tools')]
+    Name: string;
+
+    [NeonProperty('type')]
+    [JsonSchema('description=The database type: sqlite / firebird / postgres / mysql / mssql / oracle')]
+    DBType: string;
+
+    Description: string;
+
+    [JsonSchema('description=What execute_command may do on it: confirm / allow / deny')]
+    Writes: string;
+  end;
+
+  TDatabaseListResult = record
+    Databases: TArray<TDatabaseItem>;
+  end;
+
+  /// <summary>
+  ///   What execute_query answers. Rows only types the outputSchema: the tool leaves it nil and puts the rows into the
+  ///   serialized JSON itself, since the server's Neon configuration has no serializer for JSON values.
+  /// </summary>
+  TQueryResult = record
+    Database: string;
+
+    [JsonSchema('description=The columns of the result in order: name and type')]
+    Columns: TArray<TDBQueryColumn>;
+
+    [JsonSchema('description=The rows: one object per row keyed by column name')]
+    Rows: TJSONArray;
+
+    RowCount: Integer;
+
+    [JsonSchema('description=True when maxRows cut the result short and more rows exist')]
+    Truncated: Boolean;
+  end;
+
+  TRelationListResult = record
+    Database: string;
+    Relations: TArray<TDBRelationInfo>;
+  end;
+
+  TTableMetadataResult = record
+    Name: string;
+    Comment: string;
+    Columns: TArray<TDBColumnInfo>;
+    PrimaryKey: TArray<string>;
+    ForeignKeys: TArray<TDBForeignKey>;
+  end;
+
+  TViewMetadataResult = record
+    Name: string;
+    Comment: string;
+    Columns: TArray<TDBColumnInfo>;
+  end;
+
+  TIndexListResult = record
+    Table: string;
+    Indexes: TArray<TDBIndexInfo>;
+  end;
+
+  TNameListResult = record
+    Database: string;
+    Names: TArray<string>;
+  end;
+
   /// <summary>MCP tools for working with the databases configured in
   /// <c>%USERPROFILE%\.FireLink\databases.ini</c>. Depends only on <see cref="IDatabaseManager"/>
   /// and the catalog, never on a specific data-access component.</summary>
@@ -85,6 +160,16 @@ type
     procedure Log(ALevel: TMCPLogLevel; const AMessage: string);
 
     /// <summary>
+    ///   A structured answer: AValue as "structuredContent", and AText, the readable rendering, as the content block.
+    /// </summary>
+    class function Reply<T>(const AValue: T; const AText: string): TMCPResponse<T>; static;
+
+    /// <summary>
+    ///   An error answer (isError), which carries no structured content.
+    /// </summary>
+    class function Failure<T>(const AText: string): TMCPResponse<T>; static;
+
+    /// <summary>
     ///   Whether the client can show an elicitation form, so the user can be asked to confirm a statement.
     /// </summary>
     function CanAskUser: Boolean;
@@ -94,15 +179,15 @@ type
     /// </summary>
     function RunCommand(const ADatabase, ASQL: string): string;
   public
-    [McpTool('list_databases', 'List the databases configured on this server (from %USERPROFILE%\.FireLink\databases.ini)', 'readonly,idempotent')]
-    function ListDatabases: string;
+    [McpTool('list_databases', 'List the databases configured on this server (from %USERPROFILE%\.FireLink\databases.ini)', 'readonly,idempotent,structured')]
+    function ListDatabases: TMCPResponse<TDatabaseListResult>;
 
-    [McpTool('execute_query', 'Run a SELECT query on a configured database and return the rows as JSON', 'readonly')]
+    [McpTool('execute_query', 'Run a SELECT query on a configured database and return its columns and rows', 'readonly,structured')]
     function ExecuteQuery(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string;
       [McpParam('sql', 'The SQL SELECT statement to run')] const ASQL: string;
       [McpParam('maxRows', 'Maximum number of rows to return, if you don''t know use 100')] const AMaxRows: string
-    ): string;
+    ): TMCPResponse<TQueryResult>;
 
     /// <summary>
     ///   Runs a statement under the database's <c>Writes</c> policy. With <c>confirm</c> and a client that can show
@@ -115,49 +200,49 @@ type
       [McpParam('sql', 'The SQL statement to run')] const ASQL: string
     ): TMCPResponse<string>;
 
-    [McpTool('list_tables', 'List the tables of a configured database, each with its comment when available', 'readonly,idempotent')]
+    [McpTool('list_tables', 'List the tables of a configured database, each with its comment when available', 'readonly,idempotent,structured')]
     function ListTables(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string
-    ): string;
+    ): TMCPResponse<TRelationListResult>;
 
-    [McpTool('list_views', 'List the views of a configured database, each with its comment when available', 'readonly,idempotent')]
+    [McpTool('list_views', 'List the views of a configured database, each with its comment when available', 'readonly,idempotent,structured')]
     function ListViews(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string
-    ): string;
+    ): TMCPResponse<TRelationListResult>;
 
-    [McpTool('get_table_metadata', 'Get a table''s columns (type, nullability, comment) plus its primary key and foreign keys', 'readonly,idempotent')]
+    [McpTool('get_table_metadata', 'Get a table''s columns (type, nullability, comment) plus its primary key and foreign keys', 'readonly,idempotent,structured')]
     function GetTableMetadata(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string;
       [McpParam('table', 'The table name (use list_tables to discover them)')] const ATable: string
-    ): string;
+    ): TMCPResponse<TTableMetadataResult>;
 
-    [McpTool('get_view_metadata', 'Get a view''s columns (type, nullability, comment)', 'readonly,idempotent')]
+    [McpTool('get_view_metadata', 'Get a view''s columns (type, nullability, comment)', 'readonly,idempotent,structured')]
     function GetViewMetadata(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string;
       [McpParam('view', 'The view name (use list_views to discover them)')] const AView: string
-    ): string;
+    ): TMCPResponse<TViewMetadataResult>;
 
-    [McpTool('list_indexes', 'List the indexes of a table, each with its columns, uniqueness and comment when available', 'readonly,idempotent')]
+    [McpTool('list_indexes', 'List the indexes of a table, each with its columns, uniqueness and comment when available', 'readonly,idempotent,structured')]
     function ListIndexes(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string;
       [McpParam('table', 'The table name (use list_tables to discover them)')] const ATable: string
-    ): string;
+    ): TMCPResponse<TIndexListResult>;
 
-    [McpTool('list_procedures', 'List the stored procedures/functions of a configured database', 'readonly,idempotent')]
+    [McpTool('list_procedures', 'List the stored procedures/functions of a configured database', 'readonly,idempotent,structured')]
     function ListProcedures(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string
-    ): string;
+    ): TMCPResponse<TNameListResult>;
 
-    [McpTool('list_triggers', 'List the triggers of a configured database, all of them or filtered by table', 'readonly,idempotent')]
+    [McpTool('list_triggers', 'List the triggers of a configured database, all of them or filtered by table', 'readonly,idempotent,structured')]
     function ListTriggers(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string;
       [McpParam('table', 'Restrict to triggers of this table; leave empty for all triggers')] const ATable: string
-    ): string;
+    ): TMCPResponse<TNameListResult>;
 
-    [McpTool('list_packages', 'List the packages of a configured database (Oracle only)', 'readonly,idempotent')]
+    [McpTool('list_packages', 'List the packages of a configured database (Oracle only)', 'readonly,idempotent,structured')]
     function ListPackages(
       [McpParam('database', 'The configured database name (use list_databases to discover them)')] const ADatabase: string
-    ): string;
+    ): TMCPResponse<TNameListResult>;
 
     [McpTool('get_source', 'Get the source/DDL of a stored procedure, trigger or package', 'readonly,idempotent')]
     function GetSource(
@@ -170,7 +255,10 @@ type
 implementation
 
 uses
-  System.Hash, System.Diagnostics,
+  System.Hash, System.Diagnostics, System.Rtti,
+
+  Neon.Core.Persistence,
+  Neon.Core.Persistence.JSON,
 
   FireLink.Database.Catalog;
 
@@ -236,27 +324,50 @@ begin
       'Unknown objectType "%s". Use one of: procedure, trigger, package.', [AValue]);
 end;
 
+const
+  WRITES_NAMES: array [TWritePolicy] of string = ('allow', 'confirm', 'deny');
+
 { TDatabaseTools }
 
-function TDatabaseTools.ListDatabases: string;
+class function TDatabaseTools.Reply<T>(const AValue: T; const AText: string): TMCPResponse<T>;
+begin
+  // camelCase, as the server's own Neon configuration: the outputSchema is generated with it
+  Result := TMCPResponse<T>.Ready(TCallToolReply.Structured(
+    TNeon.ValueToJSON(TValue.From<T>(AValue), TNeonConfiguration.Camel), AText));
+end;
+
+class function TDatabaseTools.Failure<T>(const AText: string): TMCPResponse<T>;
+begin
+  Result := TMCPResponse<T>.Ready(TCallToolReply.Fail(AText));
+end;
+
+function TDatabaseTools.ListDatabases: TMCPResponse<TDatabaseListResult>;
 var
   LNames: TArray<string>;
   LInfo: TDatabaseInfo;
   LBuilder: TStringBuilder;
+  LResult: TDatabaseListResult;
 begin
   LNames := TDatabaseCatalog.GetNames();
   if Length(LNames) = 0 then
-    Exit(Format('No database configured. Add a section per database to %s.',
-      [TDatabaseCatalog.ConfigFileName()]));
+    Exit(Reply<TDatabaseListResult>(LResult, Format('No database configured. Add a section per database to %s.',
+      [TDatabaseCatalog.ConfigFileName()])));
+
+  SetLength(LResult.Databases, Length(LNames));
 
   LBuilder := TStringBuilder.Create;
   try
     LBuilder.AppendLine('Configured databases. Pass the exact quoted name as the ' +
       '"database" argument of the other tools (execute_query, list_tables, get_table_metadata, ...):');
     LBuilder.AppendLine;
-    for var LName in LNames do
+    for var LIndex := 0 to High(LNames) do
     begin
-      LInfo := TDatabaseCatalog.GetInfo(LName);
+      LInfo := TDatabaseCatalog.GetInfo(LNames[LIndex]);
+      LResult.Databases[LIndex].Name := LInfo.Name;
+      LResult.Databases[LIndex].DBType := LInfo.DBType;
+      LResult.Databases[LIndex].Description := LInfo.Description;
+      LResult.Databases[LIndex].Writes := WRITES_NAMES[LInfo.Writes];
+
       LBuilder.Append('- name="').Append(LInfo.Name).Append('"');
       LBuilder.Append('  type=').Append(LInfo.DBType);
       case LInfo.Writes of
@@ -268,7 +379,7 @@ begin
         LBuilder.Append('  description=').Append(LInfo.Description);
       LBuilder.AppendLine;
     end;
-    Result := LBuilder.ToString.TrimRight;
+    Result := Reply<TDatabaseListResult>(LResult, LBuilder.ToString.TrimRight);
   finally
     LBuilder.Free;
   end;
@@ -310,7 +421,10 @@ begin
 end;
 
 function TDatabaseTools.ExecuteQuery(const ADatabase, ASQL,
-  AMaxRows: string): string;
+  AMaxRows: string): TMCPResponse<TQueryResult>;
+var
+  LAnswer: TDBQueryResult;
+  LResult: TQueryResult;
 begin
   var LRows := 0;
   var LWatch := TStopwatch.StartNew;
@@ -322,7 +436,7 @@ begin
     var LManager := TDatabaseCatalog.Open(ADatabase);
     BeginCancellable(LManager);
     try
-      Result := LManager.ExecuteQuery(ASQL, LMaxRows,
+      LAnswer := LManager.ExecuteQuery(ASQL, LMaxRows,
         procedure(ARows: Integer)
         begin
           LRows := ARows;
@@ -336,13 +450,23 @@ begin
       EndCancellable;
     end;
     Log(TMCPLogLevel.Info, Format('Query on "%s": %d rows in %d ms', [ADatabase, LRows, LWatch.ElapsedMilliseconds]));
+
+    LResult.Database := ADatabase;
+    LResult.Columns := LAnswer.Columns;
+    LResult.RowCount := LAnswer.RowCount;
+    LResult.Truncated := LAnswer.Truncated;
+    var LJson := TNeon.ValueToJSON(TValue.From<TQueryResult>(LResult), TNeonConfiguration.Camel) as TJSONObject;
+    LJson.RemovePair('rows').Free;
+    LJson.AddPair('rows', TJSONObject.ParseJSONValue(LAnswer.Rows));
+    // The text block stays the bare JSON array of rows, as it always was
+    Result := TMCPResponse<TQueryResult>.Ready(TCallToolReply.Structured(LJson, LAnswer.Rows));
   except
     on E: Exception do
     begin
       CheckCancelled;
       Log(TMCPLogLevel.Error, Format('Query on "%s" failed after %d ms: %s',
         [ADatabase, LWatch.ElapsedMilliseconds, E.Message]));
-      Result := Format('Query FAILED on "%s": %s', [ADatabase, E.Message]);
+      Result := Failure<TQueryResult>(Format('Query FAILED on "%s": %s', [ADatabase, E.Message]));
     end;
   end;
 end;
@@ -553,52 +677,63 @@ begin
       Exit(LRelation.Comment);
 end;
 
-function TDatabaseTools.ListTables(const ADatabase: string): string;
+function TDatabaseTools.ListTables(const ADatabase: string): TMCPResponse<TRelationListResult>;
+var
+  LResult: TRelationListResult;
 begin
   try
     var LManager := TDatabaseCatalog.Open(ADatabase);
-    Result := FormatRelationList(Format('Tables in %s', [ADatabase]),
-      LManager.GetRelations(rkTable));
+    LResult.Database := ADatabase;
+    LResult.Relations := LManager.GetRelations(rkTable);
+    Result := Reply<TRelationListResult>(LResult,
+      FormatRelationList(Format('Tables in %s', [ADatabase]), LResult.Relations));
   except
     on E: Exception do
-      Result := Format('Listing tables FAILED on "%s": %s', [ADatabase, E.Message]);
+      Result := Failure<TRelationListResult>(Format('Listing tables FAILED on "%s": %s', [ADatabase, E.Message]));
   end;
 end;
 
-function TDatabaseTools.ListViews(const ADatabase: string): string;
+function TDatabaseTools.ListViews(const ADatabase: string): TMCPResponse<TRelationListResult>;
+var
+  LResult: TRelationListResult;
 begin
   try
     var LManager := TDatabaseCatalog.Open(ADatabase);
-    Result := FormatRelationList(Format('Views in %s', [ADatabase]),
-      LManager.GetRelations(rkView));
+    LResult.Database := ADatabase;
+    LResult.Relations := LManager.GetRelations(rkView);
+    Result := Reply<TRelationListResult>(LResult,
+      FormatRelationList(Format('Views in %s', [ADatabase]), LResult.Relations));
   except
     on E: Exception do
-      Result := Format('Listing views FAILED on "%s": %s', [ADatabase, E.Message]);
+      Result := Failure<TRelationListResult>(Format('Listing views FAILED on "%s": %s', [ADatabase, E.Message]));
   end;
 end;
 
-function TDatabaseTools.GetTableMetadata(const ADatabase, ATable: string): string;
+function TDatabaseTools.GetTableMetadata(const ADatabase, ATable: string): TMCPResponse<TTableMetadataResult>;
 var
   LBuilder: TStringBuilder;
-  LComment: string;
   LConstraints: TDBTableConstraints;
+  LResult: TTableMetadataResult;
 begin
   try
     var LManager := TDatabaseCatalog.Open(ADatabase);
-    var LColumns := LManager.GetColumns(rkTable, ATable);
-    if Length(LColumns) = 0 then
-      Exit(Format('Table "%s" not found in "%s" (or it has no columns).',
-        [ATable, ADatabase]));
+    LResult.Columns := LManager.GetColumns(rkTable, ATable);
+    if Length(LResult.Columns) = 0 then
+      Exit(Failure<TTableMetadataResult>(Format('Table "%s" not found in "%s" (or it has no columns).',
+        [ATable, ADatabase])));
 
-    LComment := RelationComment(LManager, rkTable, ATable);
+    LResult.Name := ATable;
+    LResult.Comment := RelationComment(LManager, rkTable, ATable);
     LConstraints := LManager.GetTableConstraints(ATable);
+    LResult.PrimaryKey := LConstraints.PrimaryKey;
+    LResult.ForeignKeys := LConstraints.ForeignKeys;
 
     LBuilder := TStringBuilder.Create;
     try
       LBuilder.Append('Table ').Append(ATable);
-      if LComment <> '' then
-        LBuilder.AppendLine.Append('Comment: ').Append(LComment);
-      LBuilder.AppendLine.Append(FormatColumns(LColumns));
+      if LResult.Comment <> '' then
+        LBuilder.AppendLine.Append('Comment: ').Append(LResult.Comment);
+      LBuilder.AppendLine.Append(FormatColumns(LResult.Columns));
 
       if Length(LConstraints.PrimaryKey) > 0 then
         LBuilder.AppendLine.Append('Primary key: ')
@@ -613,73 +748,91 @@ begin
             .Append(' -> ').Append(LFK.RefTable).Append('(')
             .Append(string.Join(', ', LFK.RefColumns)).Append(')');
       end;
-      Result := LBuilder.ToString;
+      Result := Reply<TTableMetadataResult>(LResult, LBuilder.ToString);
     finally
       LBuilder.Free;
     end;
   except
     on E: Exception do
-      Result := Format('Table metadata FAILED on "%s": %s', [ADatabase, E.Message]);
+      Result := Failure<TTableMetadataResult>(Format('Table metadata FAILED on "%s": %s', [ADatabase, E.Message]));
   end;
 end;
 
-function TDatabaseTools.GetViewMetadata(const ADatabase, AView: string): string;
+function TDatabaseTools.GetViewMetadata(const ADatabase, AView: string): TMCPResponse<TViewMetadataResult>;
 var
   LBuilder: TStringBuilder;
-  LComment: string;
+  LResult: TViewMetadataResult;
 begin
   try
     var LManager := TDatabaseCatalog.Open(ADatabase);
-    var LColumns := LManager.GetColumns(rkView, AView);
-    if Length(LColumns) = 0 then
-      Exit(Format('View "%s" not found in "%s" (or it has no columns).',
-        [AView, ADatabase]));
+    LResult.Columns := LManager.GetColumns(rkView, AView);
+    if Length(LResult.Columns) = 0 then
+      Exit(Failure<TViewMetadataResult>(Format('View "%s" not found in "%s" (or it has no columns).',
+        [AView, ADatabase])));
 
-    LComment := RelationComment(LManager, rkView, AView);
+    LResult.Name := AView;
+    LResult.Comment := RelationComment(LManager, rkView, AView);
 
     LBuilder := TStringBuilder.Create;
     try
       LBuilder.Append('View ').Append(AView);
-      if LComment <> '' then
-        LBuilder.AppendLine.Append('Comment: ').Append(LComment);
-      LBuilder.AppendLine.Append(FormatColumns(LColumns));
-      Result := LBuilder.ToString;
+      if LResult.Comment <> '' then
+        LBuilder.AppendLine.Append('Comment: ').Append(LResult.Comment);
+      LBuilder.AppendLine.Append(FormatColumns(LResult.Columns));
+      Result := Reply<TViewMetadataResult>(LResult, LBuilder.ToString);
     finally
       LBuilder.Free;
     end;
   except
     on E: Exception do
-      Result := Format('View metadata FAILED on "%s": %s', [ADatabase, E.Message]);
+      Result := Failure<TViewMetadataResult>(Format('View metadata FAILED on "%s": %s', [ADatabase, E.Message]));
   end;
 end;
 
-function TDatabaseTools.ListIndexes(const ADatabase, ATable: string): string;
+function TDatabaseTools.ListIndexes(const ADatabase, ATable: string): TMCPResponse<TIndexListResult>;
+var
+  LResult: TIndexListResult;
 begin
   try
     var LManager := TDatabaseCatalog.Open(ADatabase);
-    Result := FormatIndexes(Format('Indexes on %s', [ATable]),
-      LManager.GetIndexes(ATable));
+    LResult.Table := ATable;
+    LResult.Indexes := LManager.GetIndexes(ATable);
+    Result := Reply<TIndexListResult>(LResult, FormatIndexes(Format('Indexes on %s', [ATable]), LResult.Indexes));
   except
     on E: Exception do
-      Result := Format('Listing indexes FAILED on "%s": %s', [ADatabase, E.Message]);
+      Result := Failure<TIndexListResult>(Format('Listing indexes FAILED on "%s": %s', [ADatabase, E.Message]));
   end;
 end;
 
-function TDatabaseTools.ListProcedures(const ADatabase: string): string;
+/// <summary>
+///   The structured and the readable answer of the three list_* tools that list object names.
+/// </summary>
+function NameList(const ADatabase, ATitle: string; const ANames: TArray<string>; out AText: string): TNameListResult;
+begin
+  Result.Database := ADatabase;
+  Result.Names := ANames;
+  AText := FormatNameList(ATitle, ANames);
+end;
+
+function TDatabaseTools.ListProcedures(const ADatabase: string): TMCPResponse<TNameListResult>;
+var
+  LText: string;
 begin
   try
     var LManager := TDatabaseCatalog.Open(ADatabase);
-    Result := FormatNameList(Format('Procedures in %s', [ADatabase]),
-      LManager.GetObjectNames(okProcedure, ''));
+    var LResult := NameList(ADatabase, Format('Procedures in %s', [ADatabase]),
+      LManager.GetObjectNames(okProcedure, ''), LText);
+    Result := Reply<TNameListResult>(LResult, LText);
   except
     on E: Exception do
-      Result := Format('Listing procedures FAILED on "%s": %s', [ADatabase, E.Message]);
+      Result := Failure<TNameListResult>(Format('Listing procedures FAILED on "%s": %s', [ADatabase, E.Message]));
   end;
 end;
 
-function TDatabaseTools.ListTriggers(const ADatabase, ATable: string): string;
+function TDatabaseTools.ListTriggers(const ADatabase, ATable: string): TMCPResponse<TNameListResult>;
 var
   LTitle: string;
+  LText: string;
 begin
   try
     var LManager := TDatabaseCatalog.Open(ADatabase);
@@ -687,22 +840,26 @@ begin
       LTitle := Format('Triggers in %s for table %s', [ADatabase, ATable])
     else
       LTitle := Format('Triggers in %s', [ADatabase]);
-    Result := FormatNameList(LTitle, LManager.GetObjectNames(okTrigger, ATable));
+    var LResult := NameList(ADatabase, LTitle, LManager.GetObjectNames(okTrigger, ATable), LText);
+    Result := Reply<TNameListResult>(LResult, LText);
   except
     on E: Exception do
-      Result := Format('Listing triggers FAILED on "%s": %s', [ADatabase, E.Message]);
+      Result := Failure<TNameListResult>(Format('Listing triggers FAILED on "%s": %s', [ADatabase, E.Message]));
   end;
 end;
 
-function TDatabaseTools.ListPackages(const ADatabase: string): string;
+function TDatabaseTools.ListPackages(const ADatabase: string): TMCPResponse<TNameListResult>;
+var
+  LText: string;
 begin
   try
     var LManager := TDatabaseCatalog.Open(ADatabase);
-    Result := FormatNameList(Format('Packages in %s', [ADatabase]),
-      LManager.GetObjectNames(okPackage, ''));
+    var LResult := NameList(ADatabase, Format('Packages in %s', [ADatabase]),
+      LManager.GetObjectNames(okPackage, ''), LText);
+    Result := Reply<TNameListResult>(LResult, LText);
   except
     on E: Exception do
-      Result := Format('Listing packages FAILED on "%s": %s', [ADatabase, E.Message]);
+      Result := Failure<TNameListResult>(Format('Listing packages FAILED on "%s": %s', [ADatabase, E.Message]));
   end;
 end;
 

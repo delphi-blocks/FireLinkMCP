@@ -108,7 +108,7 @@ type
     procedure Configure(const AName: string; const AParams: TStrings); override;
     procedure Open(); override;
     procedure Close(); override;
-    function ExecuteQuery(const ASQL: string; AMaxRows: Integer; const AOnRows: TDBRowsFetched = nil): string;
+    function ExecuteQuery(const ASQL: string; AMaxRows: Integer; const AOnRows: TDBRowsFetched = nil): TDBQueryResult;
       override;
     function ExecuteCommand(const ASQL: string): Integer; override;
     function GetRelations(AKind: TRelationKind): TArray<TDBRelationInfo>; override;
@@ -522,7 +522,7 @@ begin
 end;
 
 function TFireDACDatabaseManager.ExecuteQuery(const ASQL: string;
-  AMaxRows: Integer; const AOnRows: TDBRowsFetched): string;
+  AMaxRows: Integer; const AOnRows: TDBRowsFetched): TDBQueryResult;
 var
   LQuery: TFDQuery;
   LArray: TJSONArray;
@@ -536,6 +536,13 @@ begin
     SetActive(LQuery);
     try
       LQuery.Open();
+
+      SetLength(Result.Columns, LQuery.FieldCount);
+      for var LIndex := 0 to LQuery.FieldCount - 1 do
+      begin
+        Result.Columns[LIndex].Name := LQuery.Fields[LIndex].FieldName;
+        Result.Columns[LIndex].DataType := FieldTypeNames[LQuery.Fields[LIndex].DataType];
+      end;
 
       LArray := TJSONArray.Create;
       try
@@ -553,7 +560,10 @@ begin
         end;
         if Assigned(AOnRows) then
           AOnRows(LCount);
-        Result := LArray.ToJSON;
+        Result.Rows := LArray.ToJSON;
+        Result.RowCount := LCount;
+        // Stopped by the cap with rows still to come
+        Result.Truncated := not LQuery.Eof;
       finally
         LArray.Free;
       end;

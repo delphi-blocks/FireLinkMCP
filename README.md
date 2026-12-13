@@ -24,10 +24,12 @@ Two executables ship the same server logic over different transports: a **consol
 
 Every tool except `list_databases` takes a `database` argument: the name of a section in the config file.
 
+All the read tools also return **structured output**: an `outputSchema` in the tool list, and the same answer as typed JSON in `structuredContent`, next to the readable text. `execute_query`'s structured answer adds the column names and types, the row count, and whether `maxRows` cut the result short. A failure comes back as an error result (`isError`) with the message as text.
+
 | Tool | Arguments | What it returns |
 |---|---|---|
 | `list_databases` | — | The configured databases, with their type and description (never passwords) |
-| `execute_query` | `database`, `sql`, `maxRows` | The rows of a `SELECT`, as JSON |
+| `execute_query` | `database`, `sql`, `maxRows` | The rows of a `SELECT`, as JSON, plus its columns and whether it was truncated |
 | `execute_command` | `database`, `sql` | The result of a non-query statement (`INSERT`/`UPDATE`/`DELETE`/DDL) |
 | `list_tables` | `database` | The tables, each with its comment |
 | `list_views` | `database` | The views, each with its comment |

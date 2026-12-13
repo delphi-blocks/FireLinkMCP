@@ -33,7 +33,8 @@ uses
   FireLink.Tests.Common in 'FireLink.Tests.Common.pas',
   FireLink.Tests.Catalog in 'FireLink.Tests.Catalog.pas',
   FireLink.Tests.SQLite in 'FireLink.Tests.SQLite.pas',
-  FireLink.Tests.Tools in 'FireLink.Tests.Tools.pas';
+  FireLink.Tests.Tools in 'FireLink.Tests.Tools.pas',
+  FireLink.Tests.Server in 'FireLink.Tests.Server.pas';
 
 var
   LRunner: ITestRunner;

@@ -19,6 +19,7 @@ uses
   DUnitX.TestFramework,
 
   MCPConnect.MCP.Response,
+  MCPConnect.MCP.Types.Base,
   MCPConnect.MCP.Types.Errors,
   MCPConnect.MCP.Types.Mrtr,
   MCPConnect.MCP.Types.Tools,
@@ -26,6 +27,22 @@ uses
 
   FireLink.Tests.Common,
   FireLink.Database.Tools;
+
+/// <summary>
+///   The text of the first content block of a tool answer, and whether it is an error. Frees the answer.
+/// </summary>
+function TextOf(AResponse: TMCPResponse; out AIsError: Boolean): string; overload;
+
+/// <summary>
+///   The text of the first content block of a tool answer. Frees the answer.
+/// </summary>
+function TextOf(AResponse: TMCPResponse): string; overload;
+
+/// <summary>
+///   A copy of the structuredContent of a tool answer, or nil when it has none. Frees the answer; the caller owns the
+///   copy.
+/// </summary>
+function StructuredOf(AResponse: TMCPResponse): TJSONObject;
 
 type
   /// <summary>
@@ -124,6 +141,21 @@ type
     procedure TestAForgedStateIsRejected;
 
     [Test]
+    procedure TestExecuteQueryIsStructured;
+
+    [Test]
+    procedure TestExecuteQueryReportsTruncation;
+
+    [Test]
+    procedure TestListDatabasesIsStructured;
+
+    [Test]
+    procedure TestTableMetadataIsStructured;
+
+    [Test]
+    procedure TestAMissingTableIsAnError;
+
+    [Test]
     procedure TestACancelledRequestRunsNoQuery;
 
     [Test]
@@ -134,6 +166,40 @@ type
   end;
 
 implementation
+
+function TextOf(AResponse: TMCPResponse; out AIsError: Boolean): string;
+begin
+  try
+    Assert.IsTrue(AResponse.Payload.IsObject and (AResponse.Payload.AsObject is TCallToolResult),
+      'expected a ready tool result');
+    var LResult := AResponse.Payload.AsObject as TCallToolResult;
+    AIsError := LResult.IsError.GetValueOrDefault;
+    Assert.IsTrue(LResult.Content.Count > 0, 'the answer has no content block');
+    Result := (LResult.Content[0] as TTextContent).Text;
+  finally
+    AResponse.Free;
+  end;
+end;
+
+function TextOf(AResponse: TMCPResponse): string;
+var
+  LIsError: Boolean;
+begin
+  Result := TextOf(AResponse, LIsError);
+end;
+
+function StructuredOf(AResponse: TMCPResponse): TJSONObject;
+begin
+  try
+    var LResult := AResponse.Payload.AsObject as TCallToolResult;
+    if LResult.StructuredContent is TJSONObject then
+      Result := LResult.StructuredContent.Clone as TJSONObject
+    else
+      Result := nil;
+  finally
+    AResponse.Free;
+  end;
+end;
 
 const
   DELETE_CAROL = 'DELETE FROM customers WHERE id = 3';
@@ -206,7 +272,7 @@ end;
 function TDatabaseToolsTest.CustomerCount: Integer;
 begin
   var LJson := TJSONObject.ParseJSONValue(
-    FTools.ExecuteQuery('db', 'SELECT COUNT(*) AS n FROM customers', '10')) as TJSONArray;
+    TextOf(FTools.ExecuteQuery('db', 'SELECT COUNT(*) AS n FROM customers', '10'))) as TJSONArray;
   try
     Result := (LJson.Items[0] as TJSONObject).GetValue<Integer>('n');
   finally
@@ -233,7 +299,7 @@ procedure TDatabaseToolsTest.TestListDatabasesShowsTheWritesPolicy;
 begin
   Configure('deny');
 
-  var LText := FTools.ListDatabases;
+  var LText := TextOf(FTools.ListDatabases);
 
   Assert.Contains(LText, 'name="db"');
   Assert.Contains(LText, 'writes=deny');
@@ -246,7 +312,13 @@ procedure TDatabaseToolsTest.TestListDatabasesNeverShowsThePassword;
 begin
   FHome.WriteIni('[db]'#13#10'Type=postgres'#13#10'Password=env:TOP_SECRET_VAR'#13#10);
 
-  Assert.DoesNotContain(FTools.ListDatabases, 'TOP_SECRET_VAR');
+  var LStructured := StructuredOf(FTools.ListDatabases);
+  try
+    Assert.DoesNotContain(LStructured.ToJSON, 'TOP_SECRET_VAR');
+  finally
+    LStructured.Free;
+  end;
+  Assert.DoesNotContain(TextOf(FTools.ListDatabases), 'TOP_SECRET_VAR');
 end;
 
 procedure TDatabaseToolsTest.TestExecuteQueryReturnsJson;
@@ -260,17 +332,20 @@ procedure TDatabaseToolsTest.TestExecuteQueryReportsErrorsAsText;
 begin
   Configure('');
 
-  Assert.StartsWith('Query FAILED on "db"', FTools.ExecuteQuery('db', 'SELECT * FROM nothing_here', ''));
+  var LIsError: Boolean;
+  Assert.StartsWith('Query FAILED on "db"', TextOf(FTools.ExecuteQuery('db', 'SELECT * FROM nothing_here', ''), LIsError));
+  Assert.IsTrue(LIsError, 'a failed query is an error result');
+  Assert.IsNull(StructuredOf(FTools.ExecuteQuery('db', 'SELECT * FROM nothing_here', '')), 'an error has no structure');
 end;
 
 procedure TDatabaseToolsTest.TestListTablesAndMetadata;
 begin
   Configure('');
 
-  Assert.Contains(FTools.ListTables('db'), 'customers');
-  Assert.Contains(FTools.ListViews('db'), 'v_open_orders');
+  Assert.Contains(TextOf(FTools.ListTables('db')), 'customers');
+  Assert.Contains(TextOf(FTools.ListViews('db')), 'v_open_orders');
 
-  var LMetadata := FTools.GetTableMetadata('db', 'orders');
+  var LMetadata := TextOf(FTools.GetTableMetadata('db', 'orders'));
   Assert.Contains(LMetadata, 'customer_id');
   Assert.Contains(LMetadata, 'Primary key');
   Assert.Contains(LMetadata, 'customers');
@@ -427,6 +502,88 @@ begin
   Assert.AreEqual(3, CustomerCount);
 end;
 
+procedure TDatabaseToolsTest.TestExecuteQueryIsStructured;
+begin
+  Configure('');
+
+  var LJson := StructuredOf(FTools.ExecuteQuery('db', 'SELECT id, name FROM customers ORDER BY id', '100'));
+  try
+    Assert.AreEqual('db', LJson.GetValue<string>('database'));
+    Assert.AreEqual(3, LJson.GetValue<Integer>('rowCount'));
+    Assert.IsFalse(LJson.GetValue<Boolean>('truncated'));
+
+    var LColumns := LJson.GetValue<TJSONArray>('columns');
+    Assert.AreEqual(2, LColumns.Count);
+    Assert.AreEqual('name', LColumns.Items[1].GetValue<string>('name'));
+    Assert.IsNotEmpty(LColumns.Items[1].GetValue<string>('dataType'));
+
+    var LRows := LJson.GetValue<TJSONArray>('rows');
+    Assert.AreEqual(3, LRows.Count);
+    Assert.AreEqual('Bob', LRows.Items[1].GetValue<string>('name'));
+  finally
+    LJson.Free;
+  end;
+end;
+
+procedure TDatabaseToolsTest.TestExecuteQueryReportsTruncation;
+begin
+  Configure('');
+
+  var LJson := StructuredOf(FTools.ExecuteQuery('db', 'SELECT * FROM customers', '2'));
+  try
+    Assert.AreEqual(2, LJson.GetValue<Integer>('rowCount'));
+    Assert.IsTrue(LJson.GetValue<Boolean>('truncated'));
+  finally
+    LJson.Free;
+  end;
+end;
+
+procedure TDatabaseToolsTest.TestListDatabasesIsStructured;
+begin
+  Configure('deny');
+
+  var LJson := StructuredOf(FTools.ListDatabases);
+  try
+    var LDatabases := LJson.GetValue<TJSONArray>('databases');
+    Assert.AreEqual(2, LDatabases.Count);
+    Assert.AreEqual('db', LDatabases.Items[0].GetValue<string>('name'));
+    Assert.AreEqual('sqlite', LDatabases.Items[0].GetValue<string>('type'));
+    Assert.AreEqual('deny', LDatabases.Items[0].GetValue<string>('writes'));
+    Assert.AreEqual('confirm', LDatabases.Items[1].GetValue<string>('writes'));
+  finally
+    LJson.Free;
+  end;
+end;
+
+procedure TDatabaseToolsTest.TestTableMetadataIsStructured;
+begin
+  Configure('');
+
+  var LJson := StructuredOf(FTools.GetTableMetadata('db', 'orders'));
+  try
+    Assert.AreEqual('orders', LJson.GetValue<string>('name'));
+    Assert.AreEqual(4, LJson.GetValue<TJSONArray>('columns').Count);
+    Assert.IsFalse(LJson.GetValue<TJSONArray>('columns').Items[1].GetValue<Boolean>('nullable'), 'customer_id');
+    Assert.AreEqual('id', LJson.GetValue<TJSONArray>('primaryKey').Items[0].Value.ToLower);
+
+    var LKey := LJson.GetValue<TJSONArray>('foreignKeys').Items[0];
+    Assert.AreEqual('customers', LKey.GetValue<string>('refTable').ToLower);
+    Assert.AreEqual('customer_id', LKey.GetValue<TJSONArray>('columns').Items[0].Value.ToLower);
+  finally
+    LJson.Free;
+  end;
+end;
+
+procedure TDatabaseToolsTest.TestAMissingTableIsAnError;
+var
+  LIsError: Boolean;
+begin
+  Configure('');
+
+  Assert.Contains(TextOf(FTools.GetTableMetadata('db', 'nothing_here'), LIsError), 'not found');
+  Assert.IsTrue(LIsError);
+end;
+
 procedure TDatabaseToolsTest.TestACancelledRequestRunsNoQuery;
 var
   LContext: TRttiContext;
@@ -440,7 +597,7 @@ begin
     Assert.WillRaise(
       procedure
       begin
-        FTools.ExecuteQuery('db', 'SELECT * FROM customers', '10');
+        FTools.ExecuteQuery('db', 'SELECT * FROM customers', '10').Free;
       end, EMCPRequestCancelled);
   finally
     LContext.GetType(TDatabaseTools).GetField('FCancel').SetValue(FTools, TValue.From<TMCPCancellation>(nil));

@@ -97,11 +97,17 @@ so a different component (e.g. UniDAC) can be added later:
   fully-commented example ini on first run; the `CONFIG_TEMPLATE` const there is the single source of
   truth for that template.
 - `FireLink.Database.Tools.pas` — `TDatabaseTools`, the `[McpTool]` surface. Talks only to
-  the catalog + `IDatabaseManager`. `execute_query` results are returned as **JSON**; the metadata
-  tools (`list_tables`/`list_views`/`get_table_metadata`/`get_view_metadata`/`list_indexes`) return
-  **readable text** formatted here from the manager's records (aligned columns, `-- comment`,
-  `Primary key:` / `Foreign keys:` sections, index `UNIQUE`/`PRIMARY` flags + columns). Errors are
-  returned as a readable `'... FAILED: <msg>'` string, not raised.
+  the catalog + `IDatabaseManager`. Every tool except `execute_command` and `get_source` is tagged
+  `structured` and returns `TMCPResponse<T>`, where `T` is a result record declared at the top of the unit
+  (`TQueryResult`, `TRelationListResult`, `TTableMetadataResult`, ...; the `Intf` records are reused inside
+  them). MCPConnect derives the `outputSchema` from `T`; the tool builds the answer itself through `Reply<T>`:
+  `structuredContent` = `T` serialized with `TNeonConfiguration.Camel` (the server's default, which the schema
+  is generated with), and the content block = the **readable text** formatted here (aligned columns,
+  `-- comment`, `Primary key:` / `Foreign keys:` sections, index flags). `execute_query`'s text block stays the
+  bare JSON array of rows; its `structuredContent` adds `columns`, `rowCount` and `truncated`. Its `Rows` field
+  only types the schema: the Camel config has no serializer for JSON values, so the tool leaves it nil and
+  splices the parsed rows into the serialized object. Errors are an `isError` result (`Failure<T>`) with a
+  readable `'... FAILED: <msg>'` text and no structured content; never raised, except a cancellation.
 
 **To add a new database backend:** implement `IDatabaseManager` (subclass `TDatabaseManagerBase`),
 `TDatabaseFactory.Register('<key>', ...)` it in that unit's `initialization`, add the unit to both
@@ -196,6 +202,9 @@ temporary `.db` files.
 - `FireLink.Tests.Catalog` — config template, sections, `Writes=` parsing, `Open` errors, DPAPI hardening.
 - `FireLink.Tests.SQLite` — the FireDAC manager: queries, rows affected, relations, columns, PK/FK, indexes
   (unique, partial filter, expression), triggers.
+- `FireLink.Tests.Server` — a real `TMCPServer` with `TDatabaseTools`, driven through `TMCPTransportHandler`:
+  every structured tool lists an `outputSchema`, and each `structuredContent` validates against it
+  (`TNeon.ValidateJSON`). Needs `MCPConnect.MCP.Server.Api` in its uses, or tools/list is "method not found".
 - `FireLink.Tests.Tools` — `TDatabaseTools` called directly; the `[Context]` fields are injected through RTTI to
   drive the `execute_command` confirmation round trip (ask, yes, no, decline, replay on another statement or database,
   forged state).

@@ -98,6 +98,12 @@ type
     procedure TestProceduresAreUnsupported;
 
     [Test]
+    procedure TestQueryReportsItsColumns;
+
+    [Test]
+    procedure TestQueryReportsTruncation;
+
+    [Test]
     procedure TestRowsCallbackHearsTheFinalCount;
 
     [Test]
@@ -174,7 +180,7 @@ end;
 procedure TSQLiteManagerTest.TestExecuteQueryReturnsRowsAsJson;
 begin
   var LJson := TJSONObject.ParseJSONValue(
-    FManager.ExecuteQuery('SELECT id, name FROM customers ORDER BY id', 100)) as TJSONArray;
+    FManager.ExecuteQuery('SELECT id, name FROM customers ORDER BY id', 100).Rows) as TJSONArray;
   try
     Assert.IsNotNull(LJson);
     Assert.AreEqual(3, LJson.Count);
@@ -187,7 +193,7 @@ end;
 
 procedure TSQLiteManagerTest.TestExecuteQueryHonoursMaxRows;
 begin
-  var LJson := TJSONObject.ParseJSONValue(FManager.ExecuteQuery('SELECT * FROM customers', 2)) as TJSONArray;
+  var LJson := TJSONObject.ParseJSONValue(FManager.ExecuteQuery('SELECT * FROM customers', 2).Rows) as TJSONArray;
   try
     Assert.AreEqual(2, LJson.Count);
   finally
@@ -198,7 +204,7 @@ end;
 procedure TSQLiteManagerTest.TestExecuteQueryWritesNullAsNull;
 begin
   var LJson := TJSONObject.ParseJSONValue(
-    FManager.ExecuteQuery('SELECT email FROM customers WHERE id = 3', 10)) as TJSONArray;
+    FManager.ExecuteQuery('SELECT email FROM customers WHERE id = 3', 10).Rows) as TJSONArray;
   try
     Assert.IsTrue((LJson.Items[0] as TJSONObject).GetValue('email') is TJSONNull);
   finally
@@ -335,6 +341,24 @@ begin
     end);
 end;
 
+procedure TSQLiteManagerTest.TestQueryReportsItsColumns;
+begin
+  var LResult := FManager.ExecuteQuery('SELECT id, name, email FROM customers', 100);
+
+  Assert.AreEqual(3, Length(LResult.Columns));
+  Assert.AreEqual('id', LResult.Columns[0].Name);
+  Assert.AreEqual('email', LResult.Columns[2].Name);
+  Assert.IsNotEmpty(LResult.Columns[1].DataType);
+  Assert.AreEqual(3, LResult.RowCount);
+end;
+
+procedure TSQLiteManagerTest.TestQueryReportsTruncation;
+begin
+  Assert.IsTrue(FManager.ExecuteQuery('SELECT * FROM customers', 2).Truncated, 'cut at 2 of 3 rows');
+  Assert.IsFalse(FManager.ExecuteQuery('SELECT * FROM customers', 3).Truncated, 'exactly 3 of 3 rows');
+  Assert.IsFalse(FManager.ExecuteQuery('SELECT * FROM customers', 100).Truncated);
+end;
+
 procedure TSQLiteManagerTest.TestRowsCallbackHearsTheFinalCount;
 begin
   var LLast := -1;
@@ -378,7 +402,7 @@ procedure TSQLiteManagerTest.TestCancelWithNothingRunningIsHarmless;
 begin
   FManager.Cancel;
 
-  Assert.Contains(FManager.ExecuteQuery('SELECT COUNT(*) AS n FROM customers', 10), '3');
+  Assert.Contains(FManager.ExecuteQuery('SELECT COUNT(*) AS n FROM customers', 10).Rows, '3');
 end;
 
 procedure TSQLiteManagerTest.TestCancelInterruptsARunningQuery;
@@ -409,7 +433,7 @@ begin
   end;
 
   // The connection stays usable after an interrupted statement
-  Assert.Contains(FManager.ExecuteQuery('SELECT COUNT(*) AS n FROM customers', 10), '3');
+  Assert.Contains(FManager.ExecuteQuery('SELECT COUNT(*) AS n FROM customers', 10).Rows, '3');
 end;
 
 initialization
