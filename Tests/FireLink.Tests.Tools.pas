@@ -22,6 +22,7 @@ uses
   MCPConnect.MCP.Types.Errors,
   MCPConnect.MCP.Types.Mrtr,
   MCPConnect.MCP.Types.Tools,
+  MCPConnect.MCP.Types.Notifications,
 
   FireLink.Tests.Common,
   FireLink.Database.Tools;
@@ -121,6 +122,15 @@ type
 
     [Test]
     procedure TestAForgedStateIsRejected;
+
+    [Test]
+    procedure TestACancelledRequestRunsNoQuery;
+
+    [Test]
+    procedure TestACancelledRequestRunsNoCommand;
+
+    [Test]
+    procedure TestQueriesStillAnswerWithoutACancellation;
   end;
 
 implementation
@@ -415,6 +425,66 @@ begin
     LResponse.Free;
   end;
   Assert.AreEqual(3, CustomerCount);
+end;
+
+procedure TDatabaseToolsTest.TestACancelledRequestRunsNoQuery;
+var
+  LContext: TRttiContext;
+begin
+  Configure('');
+  var LCancel := TMCPCancellation.Create;
+  try
+    LCancel.Cancel('client went away');
+    LContext.GetType(TDatabaseTools).GetField('FCancel').SetValue(FTools, LCancel);
+
+    Assert.WillRaise(
+      procedure
+      begin
+        FTools.ExecuteQuery('db', 'SELECT * FROM customers', '10');
+      end, EMCPRequestCancelled);
+  finally
+    LContext.GetType(TDatabaseTools).GetField('FCancel').SetValue(FTools, TValue.From<TMCPCancellation>(nil));
+    LCancel.Free;
+  end;
+end;
+
+procedure TDatabaseToolsTest.TestACancelledRequestRunsNoCommand;
+var
+  LContext: TRttiContext;
+begin
+  Configure('allow');
+  var LCancel := TMCPCancellation.Create;
+  try
+    LCancel.Cancel;
+    LContext.GetType(TDatabaseTools).GetField('FCancel').SetValue(FTools, LCancel);
+
+    Assert.WillRaise(
+      procedure
+      begin
+        FTools.ExecuteCommand('db', DELETE_CAROL).Free;
+      end, EMCPRequestCancelled);
+  finally
+    LContext.GetType(TDatabaseTools).GetField('FCancel').SetValue(FTools, TValue.From<TMCPCancellation>(nil));
+    LCancel.Free;
+  end;
+  Assert.AreEqual(3, CustomerCount, 'a cancelled request must not run its statement');
+end;
+
+procedure TDatabaseToolsTest.TestQueriesStillAnswerWithoutACancellation;
+var
+  LContext: TRttiContext;
+begin
+  Configure('');
+  var LCancel := TMCPCancellation.Create;
+  try
+    LContext.GetType(TDatabaseTools).GetField('FCancel').SetValue(FTools, LCancel);
+
+    Assert.AreEqual(3, CustomerCount);
+    Assert.IsFalse(Assigned(LCancel.OnCancel), 'the hook must be detached once the statement is over');
+  finally
+    LContext.GetType(TDatabaseTools).GetField('FCancel').SetValue(FTools, TValue.From<TMCPCancellation>(nil));
+    LCancel.Free;
+  end;
 end;
 
 initialization

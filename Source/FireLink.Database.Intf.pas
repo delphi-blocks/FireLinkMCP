@@ -72,6 +72,12 @@ type
   ///   tomorrow). Concrete implementations are registered in
   ///   <see cref="TDatabaseFactory"/> and created by database-type key.
   /// </summary>
+  /// <summary>
+  ///   Called while a query fetches its rows, with the number fetched so far, and once more at the end with the final
+  ///   count. Raising from it abandons the query: the exception reaches the caller of ExecuteQuery.
+  /// </summary>
+  TDBRowsFetched = reference to procedure(ARows: Integer);
+
   IDatabaseManager = interface
     ['{4A1E0D2C-2E8B-4C7E-9F0B-2A6C1B3D5E70}']
     /// <summary>Configure the connection from key/value parameters (using the
@@ -81,9 +87,11 @@ type
     procedure Open();
     /// <summary>Close the connection (no-op if already closed).</summary>
     procedure Close();
-    /// <summary>Run a SELECT and return the rows as a JSON array of objects,
-    /// capped to <paramref name="AMaxRows"/>.</summary>
-    function ExecuteQuery(const ASQL: string; AMaxRows: Integer): string;
+    /// <summary>
+    ///   Run a SELECT and return the rows as a JSON array of objects, capped to <paramref name="AMaxRows"/>.
+    ///   <paramref name="AOnRows"/>, when given, hears how many rows have been fetched.
+    /// </summary>
+    function ExecuteQuery(const ASQL: string; AMaxRows: Integer; const AOnRows: TDBRowsFetched = nil): string;
     /// <summary>Run a non-query statement and return the number of affected rows.</summary>
     function ExecuteCommand(const ASQL: string): Integer;
     /// <summary>List the tables or the views of the database, each with its
@@ -102,6 +110,12 @@ type
     function GetObjectNames(AKind: TDBObjectKind; const ATableFilter: string): TArray<string>;
     /// <summary>Return the source/DDL text of the named object of the given kind.</summary>
     function GetObjectSource(AKind: TDBObjectKind; const AName: string): string;
+
+    /// <summary>
+    ///   Ask the statement running right now (if any) to stop. Safe to call from any thread, and a no-op when nothing
+    ///   runs; the interrupted call then raises in its own thread.
+    /// </summary>
+    procedure Cancel();
   end;
 
   /// <summary>
@@ -114,7 +128,7 @@ type
     procedure Configure(const AName: string; const AParams: TStrings); virtual; abstract;
     procedure Open(); virtual; abstract;
     procedure Close(); virtual; abstract;
-    function ExecuteQuery(const ASQL: string; AMaxRows: Integer): string; virtual; abstract;
+    function ExecuteQuery(const ASQL: string; AMaxRows: Integer; const AOnRows: TDBRowsFetched = nil): string; virtual; abstract;
     function ExecuteCommand(const ASQL: string): Integer; virtual; abstract;
     function GetRelations(AKind: TRelationKind): TArray<TDBRelationInfo>; virtual; abstract;
     function GetColumns(AKind: TRelationKind; const AName: string): TArray<TDBColumnInfo>; virtual; abstract;
@@ -122,6 +136,7 @@ type
     function GetIndexes(const ATable: string): TArray<TDBIndexInfo>; virtual; abstract;
     function GetObjectNames(AKind: TDBObjectKind; const ATableFilter: string): TArray<string>; virtual; abstract;
     function GetObjectSource(AKind: TDBObjectKind; const AName: string): string; virtual; abstract;
+    procedure Cancel(); virtual; abstract;
   end;
 
   TDatabaseManagerClass = class of TDatabaseManagerBase;

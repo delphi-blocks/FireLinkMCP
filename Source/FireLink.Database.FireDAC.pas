@@ -29,6 +29,21 @@ type
   TFireDACDatabaseManager = class abstract(TDatabaseManagerBase)
   private
     FConnection: TFDConnection;
+
+    /// <summary>
+    ///   Guards <see cref="FActive"/>: Cancel reads it from another thread while the statement runs.
+    /// </summary>
+    FActiveLock: TObject;
+
+    /// <summary>
+    ///   The statement running right now, which Cancel aborts; nil between statements.
+    /// </summary>
+    FActive: TFDQuery;
+
+    /// <summary>
+    ///   Publishes (or, with nil, withdraws) the statement Cancel may abort.
+    /// </summary>
+    procedure SetActive(AQuery: TFDQuery);
     /// <summary>Run a query and return the first column of every row.</summary>
     function RunNameList(const ASQL: string): TArray<string>;
     /// <summary>Run a query and concatenate the first column of every row,
@@ -88,11 +103,13 @@ type
     /// indexes. Empty (default) = the backend has no partial indexes.</summary>
     function SQLIndexFilters(const ATable: string): string; virtual;
   public
+    procedure AfterConstruction(); override;
     destructor Destroy(); override;
     procedure Configure(const AName: string; const AParams: TStrings); override;
     procedure Open(); override;
     procedure Close(); override;
-    function ExecuteQuery(const ASQL: string; AMaxRows: Integer): string; override;
+    function ExecuteQuery(const ASQL: string; AMaxRows: Integer; const AOnRows: TDBRowsFetched = nil): string;
+      override;
     function ExecuteCommand(const ASQL: string): Integer; override;
     function GetRelations(AKind: TRelationKind): TArray<TDBRelationInfo>; override;
     function GetColumns(AKind: TRelationKind; const AName: string): TArray<TDBColumnInfo>; override;
@@ -100,6 +117,7 @@ type
     function GetIndexes(const ATable: string): TArray<TDBIndexInfo>; override;
     function GetObjectNames(AKind: TDBObjectKind; const ATableFilter: string): TArray<string>; override;
     function GetObjectSource(AKind: TDBObjectKind; const AName: string): string; override;
+    procedure Cancel(); override;
   end;
 
   /// <summary>
@@ -191,6 +209,11 @@ uses
 
 const
   PARAM_DRIVER_ID = 'DriverID';
+
+  /// <summary>
+  ///   How often, in rows, ExecuteQuery tells its caller how far the fetch has got.
+  /// </summary>
+  ROWS_PROGRESS_STEP = 100;
   PARAM_CHARACTER_SET = 'CharacterSet';
   PARAM_VENDOR_LIB = 'VendorLib';
   /// <summary>Neutral predicate used when a filter has nothing to exclude, so
@@ -396,10 +419,39 @@ end;
 
 { TFireDACDatabaseManager }
 
+procedure TFireDACDatabaseManager.AfterConstruction();
+begin
+  inherited;
+  FActiveLock := TObject.Create;
+end;
+
 destructor TFireDACDatabaseManager.Destroy();
 begin
   FConnection.Free;
+  FActiveLock.Free;
   inherited;
+end;
+
+procedure TFireDACDatabaseManager.SetActive(AQuery: TFDQuery);
+begin
+  TMonitor.Enter(FActiveLock);
+  try
+    FActive := AQuery;
+  finally
+    TMonitor.Exit(FActiveLock);
+  end;
+end;
+
+procedure TFireDACDatabaseManager.Cancel();
+begin
+  TMonitor.Enter(FActiveLock);
+  try
+    // Not waiting: the caller is whichever thread noticed the cancellation, and the running statement raises in its own
+    if Assigned(FActive) then
+      FActive.AbortJob(False);
+  finally
+    TMonitor.Exit(FActiveLock);
+  end;
 end;
 
 procedure TFireDACDatabaseManager.Configure(const AName: string;
@@ -470,7 +522,7 @@ begin
 end;
 
 function TFireDACDatabaseManager.ExecuteQuery(const ASQL: string;
-  AMaxRows: Integer): string;
+  AMaxRows: Integer; const AOnRows: TDBRowsFetched): string;
 var
   LQuery: TFDQuery;
   LArray: TJSONArray;
@@ -481,23 +533,32 @@ begin
   try
     LQuery.Connection := EnsureOpen();
     LQuery.SQL.Text := ASQL;
-    LQuery.Open();
-
-    LArray := TJSONArray.Create;
+    SetActive(LQuery);
     try
-      LCount := 0;
-      while not LQuery.Eof and (LCount < AMaxRows) do
-      begin
-        LRow := TJSONObject.Create;
-        for var LField in LQuery.Fields do
-          LRow.AddPair(LField.FieldName, FieldToJSON(LField));
-        LArray.AddElement(LRow);
-        Inc(LCount);
-        LQuery.Next();
+      LQuery.Open();
+
+      LArray := TJSONArray.Create;
+      try
+        LCount := 0;
+        while not LQuery.Eof and (LCount < AMaxRows) do
+        begin
+          LRow := TJSONObject.Create;
+          for var LField in LQuery.Fields do
+            LRow.AddPair(LField.FieldName, FieldToJSON(LField));
+          LArray.AddElement(LRow);
+          Inc(LCount);
+          if Assigned(AOnRows) and (LCount mod ROWS_PROGRESS_STEP = 0) then
+            AOnRows(LCount);
+          LQuery.Next();
+        end;
+        if Assigned(AOnRows) then
+          AOnRows(LCount);
+        Result := LArray.ToJSON;
+      finally
+        LArray.Free;
       end;
-      Result := LArray.ToJSON;
     finally
-      LArray.Free;
+      SetActive(nil);
     end;
   finally
     LQuery.Free;
@@ -512,7 +573,12 @@ begin
   try
     LQuery.Connection := EnsureOpen();
     LQuery.SQL.Text := ASQL;
-    LQuery.ExecSQL();
+    SetActive(LQuery);
+    try
+      LQuery.ExecSQL();
+    finally
+      SetActive(nil);
+    end;
     Result := LQuery.RowsAffected;
   finally
     LQuery.Free;

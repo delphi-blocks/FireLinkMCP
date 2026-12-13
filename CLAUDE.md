@@ -148,6 +148,16 @@ and is checked against the retry's arguments so a yes cannot be replayed on anot
 cannot show a form (any pre-2026 client, e.g. Claude Code over the legacy handshake) falls back to running the
 statement; the tool description still tells the model to ask the user first.
 
+**Progress, cancellation, logging.** `TDatabaseTools` takes `[Context] TMCPProgress`, `TMCPCancellation` and
+`TMCPLog`. `execute_query` and `execute_command` hook `TMCPCancellation.OnCancel` to `IDatabaseManager.Cancel`
+(thread-safe; FireDAC calls `AbortJob` on the statement it published under a lock) and, in their exception handler,
+re-raise as `EMCPRequestCancelled` when the request was cancelled, so an aborted statement gets no reply instead of a
+`FAILED` text. `ExecuteQuery` takes an optional `TDBRowsFetched` callback (every 100 rows, then the final count) that
+the tool turns into progress with no total and uses to check for cancellation between fetches. Each statement is
+logged (logger `firelink`) with its row count and timing; progress and log are sent only when the client asked for
+them in the request `_meta`. The `[Context]` fields are tested for nil only because the tests call the tools without a
+server.
+
 Tool annotations: `execute_command` is tagged `destructive`, `execute_query` `readonly`, every other tool
 `readonly,idempotent`.
 

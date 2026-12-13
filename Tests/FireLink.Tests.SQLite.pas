@@ -96,9 +96,39 @@ type
 
     [Test]
     procedure TestProceduresAreUnsupported;
+
+    [Test]
+    procedure TestRowsCallbackHearsTheFinalCount;
+
+    [Test]
+    procedure TestRowsCallbackReportsEveryHundredRows;
+
+    [Test]
+    procedure TestRaisingFromTheRowsCallbackAbandonsTheQuery;
+
+    [Test]
+    procedure TestCancelWithNothingRunningIsHarmless;
+
+    [Test]
+    procedure TestCancelInterruptsARunningQuery;
   end;
 
 implementation
+
+uses
+  System.Classes, System.Diagnostics;
+
+const
+  /// <summary>
+  ///   A query SQLite needs many seconds for: counting a recursive sequence of a few hundred million numbers.
+  /// </summary>
+  SLOW_QUERY = 'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 500000000) ' +
+    'SELECT COUNT(*) AS n FROM c';
+
+  /// <summary>
+  ///   250 rows, enough to cross the 100-row progress step twice.
+  /// </summary>
+  MANY_ROWS = 'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 250) SELECT x FROM c';
 
 procedure TSQLiteManagerTest.Setup;
 begin
@@ -303,6 +333,83 @@ begin
     begin
       FManager.GetObjectNames(okProcedure, '');
     end);
+end;
+
+procedure TSQLiteManagerTest.TestRowsCallbackHearsTheFinalCount;
+begin
+  var LLast := -1;
+
+  FManager.ExecuteQuery('SELECT * FROM customers', 100,
+    procedure(ARows: Integer)
+    begin
+      LLast := ARows;
+    end);
+
+  Assert.AreEqual(3, LLast);
+end;
+
+procedure TSQLiteManagerTest.TestRowsCallbackReportsEveryHundredRows;
+begin
+  var LCalls := '';
+
+  FManager.ExecuteQuery(MANY_ROWS, 1000,
+    procedure(ARows: Integer)
+    begin
+      LCalls := LCalls + IntToStr(ARows) + ' ';
+    end);
+
+  Assert.AreEqual('100 200 250 ', LCalls);
+end;
+
+procedure TSQLiteManagerTest.TestRaisingFromTheRowsCallbackAbandonsTheQuery;
+begin
+  Assert.WillRaise(
+    procedure
+    begin
+      FManager.ExecuteQuery(MANY_ROWS, 1000,
+        procedure(ARows: Integer)
+        begin
+          raise EAbort.Create('stop');
+        end);
+    end, EAbort);
+end;
+
+procedure TSQLiteManagerTest.TestCancelWithNothingRunningIsHarmless;
+begin
+  FManager.Cancel;
+
+  Assert.Contains(FManager.ExecuteQuery('SELECT COUNT(*) AS n FROM customers', 10), '3');
+end;
+
+procedure TSQLiteManagerTest.TestCancelInterruptsARunningQuery;
+begin
+  var LManager := FManager;
+  var LCanceller := TThread.CreateAnonymousThread(
+    procedure
+    begin
+      TThread.Sleep(300);
+      LManager.Cancel;
+    end);
+  LCanceller.FreeOnTerminate := False;
+  try
+    var LWatch := TStopwatch.StartNew;
+    LCanceller.Start;
+
+    Assert.WillRaiseAny(
+      procedure
+      begin
+        FManager.ExecuteQuery(SLOW_QUERY, 10);
+      end);
+
+    Assert.IsTrue(LWatch.ElapsedMilliseconds < 5000,
+      Format('the query ran %d ms: the cancel did not interrupt it', [LWatch.ElapsedMilliseconds]));
+  finally
+    LCanceller.WaitFor;
+    LCanceller.Free;
+  end;
+
+  // The connection stays usable after an interrupted statement
+  Assert.Contains(FManager.ExecuteQuery('SELECT COUNT(*) AS n FROM customers', 10), '3');
 end;
 
 initialization

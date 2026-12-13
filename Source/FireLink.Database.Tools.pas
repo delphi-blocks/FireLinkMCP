@@ -20,7 +20,9 @@ uses
   JRPC.Classes,
 
   MCPConnect.MCP.Attributes,
+  MCPConnect.MCP.Types.Base,
   MCPConnect.MCP.Types.Errors,
+  MCPConnect.MCP.Types.Notifications,
   MCPConnect.MCP.Types.Tools,
   MCPConnect.MCP.Response,
 
@@ -42,6 +44,45 @@ type
     ///   What the client declared it can do, or nil when it declared nothing (a pre-2026 client).
     /// </summary>
     [Context([TContextOption.Optional])] FCapabilities: TMCPDeclaredCapabilities;
+
+    /// <summary>
+    ///   The request's progress channel: execute_query reports the rows fetched through it. Silent unless the client
+    ///   sent a progressToken.
+    /// </summary>
+    [Context] FProgress: TMCPProgress;
+
+    /// <summary>
+    ///   The request's cancellation: a cancelled request aborts the statement it is running.
+    /// </summary>
+    [Context] FCancel: TMCPCancellation;
+
+    /// <summary>
+    ///   The request's log channel: every statement is logged with its outcome and timing. Silent unless the client
+    ///   sent a logLevel.
+    /// </summary>
+    [Context] FLog: TMCPLog;
+
+    /// <summary>
+    ///   Stops at once when the request is already cancelled, otherwise makes a cancellation abort the statement
+    ///   AManager is about to run. Pair with <see cref="EndCancellable"/>.
+    /// </summary>
+    procedure BeginCancellable(const AManager: IDatabaseManager);
+
+    /// <summary>
+    ///   Detaches the hook <see cref="BeginCancellable"/> set, so a late cancellation touches nothing.
+    /// </summary>
+    procedure EndCancellable;
+
+    /// <summary>
+    ///   Raises EMCPRequestCancelled when the request was cancelled: called from an exception handler, it turns the
+    ///   error an aborted statement raises into an abandoned request, which gets no reply.
+    /// </summary>
+    procedure CheckCancelled;
+
+    /// <summary>
+    ///   Sends AMessage to the client log at ALevel, when the client asked for that level.
+    /// </summary>
+    procedure Log(ALevel: TMCPLogLevel; const AMessage: string);
 
     /// <summary>
     ///   Whether the client can show an elicitation form, so the user can be asked to confirm a statement.
@@ -129,12 +170,17 @@ type
 implementation
 
 uses
-  System.Hash,
+  System.Hash, System.Diagnostics,
 
   FireLink.Database.Catalog;
 
 const
   DEFAULT_MAX_ROWS = 100;
+
+  /// <summary>
+  ///   The logger name the client log shows next to every message of this server.
+  /// </summary>
+  LOGGER_NAME = 'firelink';
 
   /// <summary>
   ///   The key the confirmation form of execute_command is filed under; the client answers under the same one.
@@ -228,19 +274,76 @@ begin
   end;
 end;
 
+// The [Context] fields are always injected by the server; they are tested for nil only because the tests call the
+// tools directly, without one.
+
+procedure TDatabaseTools.BeginCancellable(const AManager: IDatabaseManager);
+begin
+  if not Assigned(FCancel) then
+    Exit;
+
+  FCancel.CheckCancelled;
+  var LManager := AManager;
+  FCancel.OnCancel :=
+    procedure(ACancellation: TMCPCancellation)
+    begin
+      LManager.Cancel;
+    end;
+end;
+
+procedure TDatabaseTools.EndCancellable;
+begin
+  if Assigned(FCancel) then
+    FCancel.OnCancel := nil;
+end;
+
+procedure TDatabaseTools.CheckCancelled;
+begin
+  if Assigned(FCancel) then
+    FCancel.CheckCancelled;
+end;
+
+procedure TDatabaseTools.Log(ALevel: TMCPLogLevel; const AMessage: string);
+begin
+  if Assigned(FLog) then
+    FLog.Log(ALevel, AMessage, LOGGER_NAME);
+end;
+
 function TDatabaseTools.ExecuteQuery(const ADatabase, ASQL,
   AMaxRows: string): string;
 begin
+  var LRows := 0;
+  var LWatch := TStopwatch.StartNew;
   try
     var LMaxRows := StrToIntDef(AMaxRows, DEFAULT_MAX_ROWS);
     if LMaxRows <= 0 then
       LMaxRows := DEFAULT_MAX_ROWS;
 
     var LManager := TDatabaseCatalog.Open(ADatabase);
-    Result := LManager.ExecuteQuery(ASQL, LMaxRows);
+    BeginCancellable(LManager);
+    try
+      Result := LManager.ExecuteQuery(ASQL, LMaxRows,
+        procedure(ARows: Integer)
+        begin
+          LRows := ARows;
+          // A cancellation that lands between two fetches is noticed here, without waiting for the end
+          CheckCancelled;
+          if Assigned(FProgress) then
+            // No total: how many rows the query yields is unknown until the fetch ends
+            FProgress.Report(ARows);
+        end);
+    finally
+      EndCancellable;
+    end;
+    Log(TMCPLogLevel.Info, Format('Query on "%s": %d rows in %d ms', [ADatabase, LRows, LWatch.ElapsedMilliseconds]));
   except
     on E: Exception do
+    begin
+      CheckCancelled;
+      Log(TMCPLogLevel.Error, Format('Query on "%s" failed after %d ms: %s',
+        [ADatabase, LWatch.ElapsedMilliseconds, E.Message]));
       Result := Format('Query FAILED on "%s": %s', [ADatabase, E.Message]);
+    end;
   end;
 end;
 
@@ -299,14 +402,28 @@ end;
 
 function TDatabaseTools.RunCommand(const ADatabase, ASQL: string): string;
 begin
+  var LWatch := TStopwatch.StartNew;
   try
     var LManager := TDatabaseCatalog.Open(ADatabase);
-    var LRowsAffected := LManager.ExecuteCommand(ASQL);
+    var LRowsAffected: Integer;
+    BeginCancellable(LManager);
+    try
+      LRowsAffected := LManager.ExecuteCommand(ASQL);
+    finally
+      EndCancellable;
+    end;
+    Log(TMCPLogLevel.Info, Format('Command on "%s": %d rows affected in %d ms',
+      [ADatabase, LRowsAffected, LWatch.ElapsedMilliseconds]));
     Result := Format('Command succeeded on "%s". Rows affected: %d',
       [ADatabase, LRowsAffected]);
   except
     on E: Exception do
+    begin
+      CheckCancelled;
+      Log(TMCPLogLevel.Error, Format('Command on "%s" failed after %d ms: %s',
+        [ADatabase, LWatch.ElapsedMilliseconds, E.Message]));
       Result := Format('Command FAILED on "%s": %s', [ADatabase, E.Message]);
+    end;
   end;
 end;
 
