@@ -39,7 +39,8 @@ implementation
 uses
   System.IOUtils,
   FireLink.Database.Catalog,
-  FireLink.Database.Tools;
+  FireLink.Database.Tools,
+  FireLink.Database.Resources;
 
 { TServerConfigurator }
 
@@ -61,7 +62,8 @@ begin
       .Server
         .SetName('firelink-mcp-server')
         .SetVersion('2.0.0')
-        .SetCapabilities([TMCPCapability.Tools])
+        .SetCapabilities([TMCPCapability.Tools, TMCPCapability.Resources, TMCPCapability.Prompts,
+          TMCPCapability.Completions])
 
         .RegisterWriter(TMCPImageWriter)
         .RegisterWriter(TMCPPictureWriter)
@@ -77,6 +79,20 @@ begin
 
       .Tools
         .RegisterClass(TDatabaseTools)
+      .BackToMCP
+
+      // The schema as resources (firelink://...), a prompt to explore a database, and completions that suggest
+      // database, table, view and object names for both
+      .Resources
+        .RegisterClass(TDatabaseResources)
+      .BackToMCP
+
+      .Prompts
+        .RegisterClass(TDatabasePrompts)
+      .BackToMCP
+
+      .Completions
+        .RegisterClass(TDatabaseCompletions)
       .BackToMCP
     .BackToApp
 

@@ -138,6 +138,7 @@
         <DCCReference Include="..\FireLink.Database.FireDAC.pas"/>
         <DCCReference Include="..\FireLink.Database.Catalog.pas"/>
         <DCCReference Include="..\FireLink.Database.Tools.pas"/>
+        <DCCReference Include="..\FireLink.Database.Resources.pas"/>
         <DCCReference Include="FireLink.Form.Console.pas">
             <Form>frmMain</Form>
             <FormType>dfm</FormType>

@@ -35,9 +35,24 @@ type
     FServer: TMCPServer;
 
     /// <summary>
+    ///   Sends one JSON-RPC request and returns the whole answer. The caller owns it.
+    /// </summary>
+    function SendRaw(const AMethod, AParams: string): TJSONObject;
+
+    /// <summary>
     ///   Sends one JSON-RPC request and returns the "result" member of the answer. The caller owns it.
     /// </summary>
     function Send(const AMethod, AParams: string): TJSONObject;
+
+    /// <summary>
+    ///   The text of the first content of a resources/read.
+    /// </summary>
+    function ReadResource(const AUri: string): string;
+
+    /// <summary>
+    ///   The values a completion/complete suggests, joined by '|'.
+    /// </summary>
+    function Complete(const ARef, AArgument, AValue: string; const AContext: string = ''): string;
 
     /// <summary>
     ///   The outputSchema tools/list reports for ATool, or nil. The caller owns it.
@@ -90,6 +105,60 @@ type
 
     [Test]
     procedure TestAFailureIsAnErrorWithoutStructure;
+
+    [Test]
+    procedure TestTheDatabasesResourceIsListed;
+
+    [Test]
+    procedure TestEveryTemplateIsListed;
+
+    [Test]
+    procedure TestReadTheDatabases;
+
+    [Test]
+    procedure TestReadTheTables;
+
+    [Test]
+    procedure TestReadATableHasItsIndexesToo;
+
+    [Test]
+    procedure TestReadAView;
+
+    [Test]
+    procedure TestReadATriggerSource;
+
+    [Test]
+    procedure TestReadingAMissingTableFails;
+
+    [Test]
+    procedure TestPlaceholdersAreUrlDecoded;
+
+    [Test]
+    procedure TestCompleteTheDatabase;
+
+    [Test]
+    procedure TestCompleteATableFromTheChosenDatabase;
+
+    [Test]
+    procedure TestCompleteAView;
+
+    [Test]
+    procedure TestCompleteWithoutADatabaseSuggestsNothing;
+
+    [Test]
+    procedure TestCompleteTheObjectKind;
+
+    [Test]
+    procedure TestCompleteAnObjectName;
+
+    [Test]
+    procedure TestCompleteAnUnsupportedKindSuggestsNothing;
+
+    [Test]
+    procedure TestCompleteThePromptArgument;
+
+    [Test]
+    procedure TestThePromptNamesTheDatabase;
   end;
 
 implementation
@@ -102,7 +171,8 @@ uses
   MCPConnect.MCP.Types.Base,
   MCPConnect.Transport.Base,
 
-  FireLink.Database.Tools;
+  FireLink.Database.Tools,
+  FireLink.Database.Resources;
 
 type
   /// <summary>
@@ -142,7 +212,8 @@ begin
     .Server
       .SetName('firelink-test')
       .SetVersion('1.0.0')
-      .SetCapabilities([TMCPCapability.Tools])
+      .SetCapabilities([TMCPCapability.Tools, TMCPCapability.Resources, TMCPCapability.Prompts,
+        TMCPCapability.Completions])
     .BackToMCP
     .Security
       .SetHeaderValidation(TMCPValidationLevel.Off)
@@ -151,6 +222,15 @@ begin
     .BackToMCP
     .Tools
       .RegisterClass(TDatabaseTools)
+    .BackToMCP
+    .Resources
+      .RegisterClass(TDatabaseResources)
+    .BackToMCP
+    .Prompts
+      .RegisterClass(TDatabasePrompts)
+    .BackToMCP
+    .Completions
+      .RegisterClass(TDatabaseCompletions)
     .BackToMCP
   .ApplyConfig;
 end;
@@ -162,6 +242,17 @@ begin
 end;
 
 function TServerTest.Send(const AMethod, AParams: string): TJSONObject;
+begin
+  var LAnswer := SendRaw(AMethod, AParams);
+  try
+    Assert.IsNull(LAnswer.GetValue('error'), 'the server answered with an error: ' + LAnswer.ToJSON);
+    Result := LAnswer.GetValue('result').Clone as TJSONObject;
+  finally
+    LAnswer.Free;
+  end;
+end;
+
+function TServerTest.SendRaw(const AMethod, AParams: string): TJSONObject;
 var
   LHandler: TMCPTransportHandler;
   LContent: string;
@@ -187,14 +278,49 @@ begin
     LHandler.Free;
   end;
 
-  var LAnswer := TJSONObject.ParseJSONValue(LContent) as TJSONObject;
+  Result := TJSONObject.ParseJSONValue(LContent) as TJSONObject;
+  Assert.IsNotNull(Result, 'not a JSON answer: ' + LContent);
+end;
+
+function TServerTest.ReadResource(const AUri: string): string;
+begin
+  var LResult := Send('resources/read', Format('{"uri":"%s"}', [AUri]));
   try
-    Assert.IsNotNull(LAnswer, 'not a JSON answer: ' + LContent);
-    Assert.IsNull(LAnswer.GetValue('error'), 'the server answered with an error: ' + LContent);
-    Result := LAnswer.GetValue('result').Clone as TJSONObject;
+    Result := LResult.GetValue<TJSONArray>('contents').Items[0].GetValue<string>('text');
   finally
-    LAnswer.Free;
+    LResult.Free;
   end;
+end;
+
+function TServerTest.Complete(const ARef, AArgument, AValue, AContext: string): string;
+begin
+  var LParams := Format('{"ref":%s,"argument":{"name":"%s","value":"%s"}', [ARef, AArgument, AValue]);
+  if AContext <> '' then
+    LParams := LParams + ',"context":{"arguments":' + AContext + '}';
+  LParams := LParams + '}';
+
+  var LResult := Send('completion/complete', LParams);
+  try
+    Result := '';
+    var LValues := LResult.FindValue('completion.values');
+    Assert.IsTrue(LValues is TJSONArray, 'completion.values is not an array: ' + LResult.ToJSON);
+    for var LValue in TJSONArray(LValues) do
+    begin
+      if Result <> '' then
+        Result := Result + '|';
+      Result := Result + LValue.Value;
+    end;
+  finally
+    LResult.Free;
+  end;
+end;
+
+/// <summary>
+///   A completion reference to a resource template, as JSON.
+/// </summary>
+function TemplateRef(const AUri: string): string;
+begin
+  Result := Format('{"type":"ref/resource","uri":"%s"}', [AUri]);
 end;
 
 function TServerTest.OutputSchemaOf(const ATool: string): TJSONObject;
@@ -283,6 +409,132 @@ begin
   try
     Assert.IsTrue(LResult.GetValue<Boolean>('isError', False));
     Assert.IsNull(LResult.GetValue('structuredContent'));
+  finally
+    LResult.Free;
+  end;
+end;
+
+procedure TServerTest.TestTheDatabasesResourceIsListed;
+begin
+  var LResult := Send('resources/list', '{}');
+  try
+    Assert.Contains(LResult.ToJSON, URI_DATABASES);
+  finally
+    LResult.Free;
+  end;
+end;
+
+procedure TServerTest.TestEveryTemplateIsListed;
+begin
+  var LResult := Send('resources/templates/list', '{}');
+  try
+    var LJson := LResult.ToJSON;
+    for var LUri in [URI_TABLES, URI_VIEWS, URI_TABLE, URI_VIEW, URI_SOURCE] do
+      Assert.Contains(LJson, LUri);
+  finally
+    LResult.Free;
+  end;
+end;
+
+procedure TServerTest.TestReadTheDatabases;
+begin
+  Assert.Contains(ReadResource(URI_DATABASES), 'name="db"');
+end;
+
+procedure TServerTest.TestReadTheTables;
+begin
+  var LText := ReadResource('firelink://db/tables');
+  Assert.Contains(LText, 'customers');
+  Assert.Contains(LText, 'orders');
+end;
+
+procedure TServerTest.TestReadATableHasItsIndexesToo;
+begin
+  var LText := ReadResource('firelink://db/tables/customers');
+  Assert.StartsWith('Table customers', LText);
+  Assert.Contains(LText, 'Indexes on customers');
+  Assert.Contains(LText, 'ux_customers_email');
+end;
+
+procedure TServerTest.TestReadAView;
+begin
+  Assert.StartsWith('View v_open_orders', ReadResource('firelink://db/views/v_open_orders'));
+end;
+
+procedure TServerTest.TestReadATriggerSource;
+begin
+  Assert.Contains(ReadResource('firelink://db/source/trigger/trg_orders_ai').ToUpper, 'CREATE TRIGGER');
+end;
+
+procedure TServerTest.TestReadingAMissingTableFails;
+begin
+  var LAnswer := SendRaw('resources/read', '{"uri":"firelink://db/tables/nothing_here"}');
+  try
+    Assert.IsNotNull(LAnswer.GetValue('error'), 'reading a missing table must fail: ' + LAnswer.ToJSON);
+  finally
+    LAnswer.Free;
+  end;
+end;
+
+procedure TServerTest.TestPlaceholdersAreUrlDecoded;
+begin
+  // %64%62 is "db"
+  Assert.Contains(ReadResource('firelink://%64%62/tables'), 'customers');
+end;
+
+procedure TServerTest.TestCompleteTheDatabase;
+begin
+  Assert.AreEqual('db', Complete(TemplateRef(URI_TABLES), 'database', 'D'));
+  Assert.AreEqual('', Complete(TemplateRef(URI_TABLES), 'database', 'x'));
+end;
+
+procedure TServerTest.TestCompleteATableFromTheChosenDatabase;
+begin
+  Assert.AreEqual('customers', Complete(TemplateRef(URI_TABLE), 'table', 'cu', '{"database":"db"}'));
+  Assert.AreEqual('customers|orders', Complete(TemplateRef(URI_TABLE), 'table', '', '{"database":"db"}'));
+end;
+
+procedure TServerTest.TestCompleteAView;
+begin
+  Assert.AreEqual('v_open_orders', Complete(TemplateRef(URI_VIEW), 'view', 'v', '{"database":"db"}'));
+end;
+
+procedure TServerTest.TestCompleteWithoutADatabaseSuggestsNothing;
+begin
+  Assert.AreEqual('', Complete(TemplateRef(URI_TABLE), 'table', 'cu'));
+  Assert.AreEqual('', Complete(TemplateRef(URI_TABLE), 'table', 'cu', '{"database":"missing"}'));
+end;
+
+procedure TServerTest.TestCompleteTheObjectKind;
+begin
+  Assert.AreEqual('trigger', Complete(TemplateRef(URI_SOURCE), 'kind', 'tr'));
+  Assert.AreEqual('package|procedure|trigger', Complete(TemplateRef(URI_SOURCE), 'kind', ''));
+end;
+
+procedure TServerTest.TestCompleteAnObjectName;
+begin
+  Assert.AreEqual('trg_orders_ai',
+    Complete(TemplateRef(URI_SOURCE), 'name', 'trg', '{"database":"db","kind":"trigger"}'));
+end;
+
+procedure TServerTest.TestCompleteAnUnsupportedKindSuggestsNothing;
+begin
+  // SQLite has no stored procedures: the backend raises, the completion stays quiet
+  Assert.AreEqual('', Complete(TemplateRef(URI_SOURCE), 'name', '', '{"database":"db","kind":"procedure"}'));
+end;
+
+procedure TServerTest.TestCompleteThePromptArgument;
+begin
+  Assert.AreEqual('db', Complete(Format('{"type":"ref/prompt","name":"%s"}', [PROMPT_EXPLORE]), 'database', 'd'));
+end;
+
+procedure TServerTest.TestThePromptNamesTheDatabase;
+begin
+  var LResult := Send('prompts/get', Format('{"name":"%s","arguments":{"database":"db"}}', [PROMPT_EXPLORE]));
+  try
+    var LJson := LResult.ToJSON;
+    Assert.Contains(LJson, '\"db\"');
+    Assert.Contains(LJson, 'list_tables');
   finally
     LResult.Free;
   end;

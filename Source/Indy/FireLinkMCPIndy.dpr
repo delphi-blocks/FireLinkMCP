@@ -23,6 +23,7 @@ uses
   FireLink.Database.FireDAC in '..\FireLink.Database.FireDAC.pas',
   FireLink.Database.Catalog in '..\FireLink.Database.Catalog.pas',
   FireLink.Database.Tools in '..\FireLink.Database.Tools.pas',
+  FireLink.Database.Resources in '..\FireLink.Database.Resources.pas',
   FireLink.Form.Console in 'FireLink.Form.Console.pas' {frmMain};
 
 {$R *.res}

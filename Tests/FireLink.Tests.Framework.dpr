@@ -30,6 +30,7 @@ uses
   FireLink.Database.FireDAC in '..\Source\FireLink.Database.FireDAC.pas',
   FireLink.Database.Catalog in '..\Source\FireLink.Database.Catalog.pas',
   FireLink.Database.Tools in '..\Source\FireLink.Database.Tools.pas',
+  FireLink.Database.Resources in '..\Source\FireLink.Database.Resources.pas',
   FireLink.Tests.Common in 'FireLink.Tests.Common.pas',
   FireLink.Tests.Catalog in 'FireLink.Tests.Catalog.pas',
   FireLink.Tests.SQLite in 'FireLink.Tests.SQLite.pas',

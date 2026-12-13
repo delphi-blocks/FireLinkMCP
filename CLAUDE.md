@@ -17,6 +17,7 @@ FireLinkMCP/
     FireLink.Database.FireDAC.pas    FireDAC implementation + per-dialect subclasses
     FireLink.Database.Catalog.pas    databases.ini → opened IDatabaseManager
     FireLink.Database.Tools.pas      the [McpTool] surface
+    FireLink.Database.Resources.pas  resources, resource templates, prompt, completions
     FireLink.Security.DPAPI.pas      Windows DPAPI protect/unprotect
     FireLinkMCPGroup.groupproj       project group (both transports)
     Stdio/FireLinkMCP.dpr            console transport
@@ -30,7 +31,7 @@ Shared units live in `Source\`; each transport is a thin `.dpr` in its own subfo
 - **`Source\Stdio\FireLinkMCP.dpr`** — console app, MCP over stdio (`TMCPStdioServer`). This is what an MCP client launches as a subprocess.
 - **`Source\Indy\FireLinkMCPIndy.dpr`** — VCL GUI app, MCP over HTTP via Indy (`TMCPIndyServer`); `FireLink.Form.Console.pas` is the form that starts/stops the listener and picks a port. Useful for browser/HTTP testing.
 
-Both call the **single point of configuration**: `TServerConfigurator.ConfigureServer` in `FireLink.Config.pas` — server metadata, `[Tools, Resources]` capabilities, icon folder (`<exe dir>\data\icons`), CORS, content writers, and `RegisterClass(TDatabaseTools)`, plus the `IMCPLegacyConfig` plugin (see below). It also calls `TDatabaseCatalog.EnsureConfigFile` at startup. Any change there applies to both transports automatically; adding a transport = new `.dpr` that calls `ConfigureServer`. An auth-token plugin block is present but commented out.
+Both call the **single point of configuration**: `TServerConfigurator.ConfigureServer` in `FireLink.Config.pas` — server metadata, `[Tools, Resources, Prompts, Completions]` capabilities, icon folder (`<exe dir>\data\icons`), CORS, content writers, `RegisterClass(TDatabaseTools)` and the resources/prompts/completions classes of `FireLink.Database.Resources`, plus the `IMCPLegacyConfig` plugin (see below). It also calls `TDatabaseCatalog.EnsureConfigFile` at startup. Any change there applies to both transports automatically; adding a transport = new `.dpr` that calls `ConfigureServer`. An auth-token plugin block is present but commented out.
 
 ### Note on the rename / de-scoping
 
@@ -112,6 +113,21 @@ so a different component (e.g. UniDAC) can be added later:
 **To add a new database backend:** implement `IDatabaseManager` (subclass `TDatabaseManagerBase`),
 `TDatabaseFactory.Register('<key>', ...)` it in that unit's `initialization`, add the unit to both
 `.dpr` uses clauses, then reference it from an ini section via `Type=<key>`. No MCP/tool code changes.
+
+### Resources, prompt, completions (`FireLink.Database.Resources.pas`)
+
+- `TDatabaseResources` — `firelink://databases` plus the templates `firelink://{database}/tables`, `.../views`,
+  `.../tables/{table}` (metadata **and** indexes), `.../views/{view}`, `.../source/{kind}/{name}`. Text/plain. The
+  text comes from `TDatabaseTools` itself (`ToolText` reads the answer's text and raises on `isError`, so a bad read
+  is a JSON-RPC error), so a resource and its tool never disagree. Placeholders are URL-decoded.
+- `TDatabasePrompts` — `explore_database(database)`.
+- `TDatabaseCompletions` — one method per (template, placeholder): MCPConnect takes a single
+  `[McpCompleteTemplate]` per method. Database names from the ini; table/view/object names from the live schema of
+  the database already in the completion context. Prefix filtering (case-insensitive) is done here, not by
+  MCPConnect. A failure suggests nothing. Methods return a ready `TCompleteResult` (`Suggest`): **MCPConnect turns
+  an empty `TArray<string>` into a null result** instead of `values: []`.
+- The URI templates and the prompt name are constants (`URI_*`, `PROMPT_EXPLORE`) shared by the resources, the
+  completions and the tests.
 
 ### Connection config (`%USERPROFILE%\.FireLink\databases.ini`)
 
@@ -202,7 +218,8 @@ temporary `.db` files.
 - `FireLink.Tests.Catalog` — config template, sections, `Writes=` parsing, `Open` errors, DPAPI hardening.
 - `FireLink.Tests.SQLite` — the FireDAC manager: queries, rows affected, relations, columns, PK/FK, indexes
   (unique, partial filter, expression), triggers.
-- `FireLink.Tests.Server` — a real `TMCPServer` with `TDatabaseTools`, driven through `TMCPTransportHandler`:
+- `FireLink.Tests.Server` — a real `TMCPServer` with `TDatabaseTools` and the resources/prompts/completions
+  (list, read, URL-decoding, every completion, the prompt), driven through `TMCPTransportHandler`:
   every structured tool lists an `outputSchema`, and each `structuredContent` validates against it
   (`TNeon.ValidateJSON`). Needs `MCPConnect.MCP.Server.Api` in its uses, or tools/list is "method not found".
 - `FireLink.Tests.Tools` — `TDatabaseTools` called directly; the `[Context]` fields are injected through RTTI to

@@ -31,7 +31,8 @@ uses
   FireLink.Database.Intf in '..\FireLink.Database.Intf.pas',
   FireLink.Database.FireDAC in '..\FireLink.Database.FireDAC.pas',
   FireLink.Database.Catalog in '..\FireLink.Database.Catalog.pas',
-  FireLink.Database.Tools in '..\FireLink.Database.Tools.pas';
+  FireLink.Database.Tools in '..\FireLink.Database.Tools.pas',
+  FireLink.Database.Resources in '..\FireLink.Database.Resources.pas';
 
 procedure StartServer;
 var

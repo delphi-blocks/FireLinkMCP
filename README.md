@@ -41,6 +41,21 @@ All the read tools also return **structured output**: an `outputSchema` in the t
 | `list_packages` | `database` | Packages (Oracle only) |
 | `get_source` | `database`, `objectType`, `name` | DDL of a `procedure`, `trigger` or `package` |
 
+## Resources and completion
+
+The schema is also exposed as MCP **resources**, so a client can attach it to a conversation instead of calling a tool:
+
+| URI | Content |
+|---|---|
+| `firelink://databases` | The configured databases |
+| `firelink://{database}/tables` | The tables, each with its comment |
+| `firelink://{database}/views` | The views, each with its comment |
+| `firelink://{database}/tables/{table}` | Columns, primary key, foreign keys and indexes of a table |
+| `firelink://{database}/views/{view}` | Columns of a view |
+| `firelink://{database}/source/{kind}/{name}` | DDL of a `procedure`, `trigger` or `package` |
+
+Clients that support **completion** get suggestions while filling in these templates: database names from the config file, and table, view and object names read from the database already chosen. A prompt, `explore_database`, asks the model to map out a database through the read tools; its `database` argument completes too.
+
 ## Supported databases
 
 FireDAC can talk to far more engines than this server currently wires up, and being wired up is not the same as having been exercised against a real server. The three levels:

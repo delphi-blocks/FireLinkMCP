@@ -115,6 +115,7 @@
         <DCCReference Include="..\FireLink.Database.FireDAC.pas"/>
         <DCCReference Include="..\FireLink.Database.Catalog.pas"/>
         <DCCReference Include="..\FireLink.Database.Tools.pas"/>
+        <DCCReference Include="..\FireLink.Database.Resources.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>
