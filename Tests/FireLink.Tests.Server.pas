@@ -161,6 +161,37 @@ type
     procedure TestThePromptNamesTheDatabase;
   end;
 
+  /// <summary>
+  ///   The server exactly as both transports configure it (TServerConfigurator.ConfigureServer): what it tells a
+  ///   client about itself.
+  /// </summary>
+  [TestFixture]
+  TConfiguredServerTest = class
+  private
+    FHome: TTestHome;
+    FServer: TMCPServer;
+
+    /// <summary>
+    ///   The "instructions" member of the result of AMethod, or '' when there is none.
+    /// </summary>
+    function InstructionsOf(const AMethod, AParams: string): string;
+  public
+    [Setup]
+    procedure Setup;
+
+    [TearDown]
+    procedure TearDown;
+
+    [Test]
+    procedure TestDiscoverCarriesTheInstructions;
+
+    [Test]
+    procedure TestLegacyInitializeCarriesTheInstructions;
+
+    [Test]
+    procedure TestTheInstructionsAreAscii;
+  end;
+
 implementation
 
 uses
@@ -170,6 +201,8 @@ uses
   MCPConnect.Configuration.MCP,
   MCPConnect.MCP.Types.Base,
   MCPConnect.Transport.Base,
+
+  FireLink.Config,
 
   FireLink.Database.Tools,
   FireLink.Database.Resources;
@@ -252,14 +285,17 @@ begin
   end;
 end;
 
-function TServerTest.SendRaw(const AMethod, AParams: string): TJSONObject;
+/// <summary>
+///   Posts one JSON-RPC request to AServer as an HTTP client would and returns the whole answer. The caller owns it.
+/// </summary>
+function PostRequest(AServer: TMCPServer; const AMethod, AParams: string): TJSONObject;
 var
   LHandler: TMCPTransportHandler;
   LContent: string;
 begin
   var LBody := Format('{"jsonrpc":"2.0","id":1,"method":"%s","params":%s}', [AMethod, AParams]);
 
-  LHandler := TMCPTransportHandler.Create(FServer, TSilentWriter.Create);
+  LHandler := TMCPTransportHandler.Create(AServer, TSilentWriter.Create);
   try
     LHandler.ProcessRequest(
       procedure(ARequest: TMCPTransportRequest)
@@ -280,6 +316,11 @@ begin
 
   Result := TJSONObject.ParseJSONValue(LContent) as TJSONObject;
   Assert.IsNotNull(Result, 'not a JSON answer: ' + LContent);
+end;
+
+function TServerTest.SendRaw(const AMethod, AParams: string): TJSONObject;
+begin
+  Result := PostRequest(FServer, AMethod, AParams);
 end;
 
 function TServerTest.ReadResource(const AUri: string): string;
@@ -540,7 +581,64 @@ begin
   end;
 end;
 
+{ TConfiguredServerTest }
+
+procedure TConfiguredServerTest.Setup;
+begin
+  // ConfigureServer creates and hardens databases.ini: in a private home, never the user's
+  FHome := TTestHome.Create;
+  FServer := TMCPServer.Create(nil);
+  TServerConfigurator.ConfigureServer(FServer);
+end;
+
+procedure TConfiguredServerTest.TearDown;
+begin
+  FreeAndNil(FServer);
+  FreeAndNil(FHome);
+end;
+
+function TConfiguredServerTest.InstructionsOf(const AMethod, AParams: string): string;
+begin
+  var LAnswer := PostRequest(FServer, AMethod, AParams);
+  try
+    Assert.IsNull(LAnswer.GetValue('error'), AMethod + ' failed: ' + LAnswer.ToJSON);
+    Result := LAnswer.GetValue<string>('result.instructions', '');
+  finally
+    LAnswer.Free;
+  end;
+end;
+
+procedure TConfiguredServerTest.TestDiscoverCarriesTheInstructions;
+begin
+  var LText := InstructionsOf('server/discover', '{}');
+
+  Assert.StartsWith('FireLink gives you SQL access', LText);
+  Assert.Contains(LText, 'list_databases');
+  Assert.Contains(LText, 'writes=deny');
+end;
+
+procedure TConfiguredServerTest.TestLegacyInitializeCarriesTheInstructions;
+begin
+  // What Claude Code sends over stdio: the pre-2026 handshake, answered by the legacy plugin
+  var LText := InstructionsOf('initialize',
+    '{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}');
+
+  Assert.StartsWith('FireLink gives you SQL access', LText);
+end;
+
+procedure TConfiguredServerTest.TestTheInstructionsAreAscii;
+begin
+  var LText := InstructionsOf('server/discover', '{}');
+
+  for var LIndex := 1 to LText.Length do
+    Assert.IsTrue(Ord(LText[LIndex]) < 128, Format('non-ASCII character at %d: the literal would not survive ' +
+      'the ANSI code page', [LIndex]));
+  // The multiline literal strips the source indentation: the text starts at column one
+  Assert.IsFalse(LText.Contains(sLineBreak + '    -'), 'the source indentation leaked into the text');
+end;
+
 initialization
   TDUnitX.RegisterTestFixture(TServerTest);
+  TDUnitX.RegisterTestFixture(TConfiguredServerTest);
 
 end.

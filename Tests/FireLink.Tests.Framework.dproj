@@ -107,6 +107,7 @@
         <DCCReference Include="..\Source\FireLink.Database.Catalog.pas"/>
         <DCCReference Include="..\Source\FireLink.Database.Tools.pas"/>
         <DCCReference Include="..\Source\FireLink.Database.Resources.pas"/>
+        <DCCReference Include="..\Source\FireLink.Config.pas"/>
         <DCCReference Include="FireLink.Tests.Common.pas"/>
         <DCCReference Include="FireLink.Tests.Catalog.pas"/>
         <DCCReference Include="FireLink.Tests.SQLite.pas"/>

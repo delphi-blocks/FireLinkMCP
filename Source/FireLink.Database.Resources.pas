@@ -99,34 +99,34 @@ type
   TDatabaseCompletions = class
   public
     [McpCompleteTemplate(URI_TABLES, 'database')]
-    function TablesDatabase(const AValue: string): TCompleteResult;
+    function TablesDatabase(const AValue: string): TArray<string>;
 
     [McpCompleteTemplate(URI_VIEWS, 'database')]
-    function ViewsDatabase(const AValue: string): TCompleteResult;
+    function ViewsDatabase(const AValue: string): TArray<string>;
 
     [McpCompleteTemplate(URI_TABLE, 'database')]
-    function TableDatabase(const AValue: string): TCompleteResult;
+    function TableDatabase(const AValue: string): TArray<string>;
 
     [McpCompleteTemplate(URI_TABLE, 'table')]
-    function TableName(const AValue: string; AContext: TMCPCompletionContext): TCompleteResult;
+    function TableName(const AValue: string; AContext: TMCPCompletionContext): TArray<string>;
 
     [McpCompleteTemplate(URI_VIEW, 'database')]
-    function ViewDatabase(const AValue: string): TCompleteResult;
+    function ViewDatabase(const AValue: string): TArray<string>;
 
     [McpCompleteTemplate(URI_VIEW, 'view')]
-    function ViewName(const AValue: string; AContext: TMCPCompletionContext): TCompleteResult;
+    function ViewName(const AValue: string; AContext: TMCPCompletionContext): TArray<string>;
 
     [McpCompleteTemplate(URI_SOURCE, 'database')]
-    function SourceDatabase(const AValue: string): TCompleteResult;
+    function SourceDatabase(const AValue: string): TArray<string>;
 
     [McpCompleteTemplate(URI_SOURCE, 'kind')]
-    function SourceKind(const AValue: string): TCompleteResult;
+    function SourceKind(const AValue: string): TArray<string>;
 
     [McpCompleteTemplate(URI_SOURCE, 'name')]
-    function SourceName(const AValue: string; AContext: TMCPCompletionContext): TCompleteResult;
+    function SourceName(const AValue: string; AContext: TMCPCompletionContext): TArray<string>;
 
     [McpComplete(PROMPT_EXPLORE, 'database')]
-    function ExploreDatabase(const AValue: string): TCompleteResult;
+    function ExploreDatabase(const AValue: string): TArray<string>;
   end;
 
 /// <summary>
@@ -229,15 +229,9 @@ begin
 end;
 
 /// <summary>
-///   AValues as a completion answer. A ready result rather than a bare array: MCPConnect answers an empty array with a
-///   null result instead of an empty list of values.
+///   The names of the objects of kind AKindText (procedure, trigger, package) in ADatabase that start with APrefix.
+///   None for an unknown kind, or one the backend does not have.
 /// </summary>
-function Suggest(const AValues: TArray<string>): TCompleteResult;
-begin
-  Result := TCompleteResult.Create;
-  Result.SetValues(AValues);
-end;
-
 function ObjectNames(const ADatabase, AKindText, APrefix: string): TArray<string>;
 var
   LKind: TDBObjectKind;
@@ -345,54 +339,54 @@ end;
 
 { TDatabaseCompletions }
 
-function TDatabaseCompletions.TablesDatabase(const AValue: string): TCompleteResult;
+function TDatabaseCompletions.TablesDatabase(const AValue: string): TArray<string>;
 begin
-  Result := Suggest(DatabaseNames(AValue));
+  Result := DatabaseNames(AValue);
 end;
 
-function TDatabaseCompletions.ViewsDatabase(const AValue: string): TCompleteResult;
+function TDatabaseCompletions.ViewsDatabase(const AValue: string): TArray<string>;
 begin
-  Result := Suggest(DatabaseNames(AValue));
+  Result := DatabaseNames(AValue);
 end;
 
-function TDatabaseCompletions.TableDatabase(const AValue: string): TCompleteResult;
+function TDatabaseCompletions.TableDatabase(const AValue: string): TArray<string>;
 begin
-  Result := Suggest(DatabaseNames(AValue));
+  Result := DatabaseNames(AValue);
 end;
 
-function TDatabaseCompletions.TableName(const AValue: string; AContext: TMCPCompletionContext): TCompleteResult;
+function TDatabaseCompletions.TableName(const AValue: string; AContext: TMCPCompletionContext): TArray<string>;
 begin
-  Result := Suggest(RelationNames(ContextValue(AContext, 'database'), rkTable, AValue));
+  Result := RelationNames(ContextValue(AContext, 'database'), rkTable, AValue);
 end;
 
-function TDatabaseCompletions.ViewDatabase(const AValue: string): TCompleteResult;
+function TDatabaseCompletions.ViewDatabase(const AValue: string): TArray<string>;
 begin
-  Result := Suggest(DatabaseNames(AValue));
+  Result := DatabaseNames(AValue);
 end;
 
-function TDatabaseCompletions.ViewName(const AValue: string; AContext: TMCPCompletionContext): TCompleteResult;
+function TDatabaseCompletions.ViewName(const AValue: string; AContext: TMCPCompletionContext): TArray<string>;
 begin
-  Result := Suggest(RelationNames(ContextValue(AContext, 'database'), rkView, AValue));
+  Result := RelationNames(ContextValue(AContext, 'database'), rkView, AValue);
 end;
 
-function TDatabaseCompletions.SourceDatabase(const AValue: string): TCompleteResult;
+function TDatabaseCompletions.SourceDatabase(const AValue: string): TArray<string>;
 begin
-  Result := Suggest(DatabaseNames(AValue));
+  Result := DatabaseNames(AValue);
 end;
 
-function TDatabaseCompletions.SourceKind(const AValue: string): TCompleteResult;
+function TDatabaseCompletions.SourceKind(const AValue: string): TArray<string>;
 begin
-  Result := Suggest(MatchingPrefix(OBJECT_KINDS, AValue));
+  Result := MatchingPrefix(OBJECT_KINDS, AValue);
 end;
 
-function TDatabaseCompletions.SourceName(const AValue: string; AContext: TMCPCompletionContext): TCompleteResult;
+function TDatabaseCompletions.SourceName(const AValue: string; AContext: TMCPCompletionContext): TArray<string>;
 begin
-  Result := Suggest(ObjectNames(ContextValue(AContext, 'database'), ContextValue(AContext, 'kind'), AValue));
+  Result := ObjectNames(ContextValue(AContext, 'database'), ContextValue(AContext, 'kind'), AValue);
 end;
 
-function TDatabaseCompletions.ExploreDatabase(const AValue: string): TCompleteResult;
+function TDatabaseCompletions.ExploreDatabase(const AValue: string): TArray<string>;
 begin
-  Result := Suggest(DatabaseNames(AValue));
+  Result := DatabaseNames(AValue);
 end;
 
 end.
